@@ -1,0 +1,63 @@
+const { PrismaClient } = require('@prisma/client')
+const bcrypt = require('bcryptjs')
+
+const prisma = new PrismaClient()
+
+async function main() {
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@webco.com.br').trim().toLowerCase()
+  const adminPassword = process.env.ADMIN_PASSWORD || 'Admin@2026'
+  const adminName = process.env.ADMIN_NAME || 'Redação'
+
+  const existingUser = await prisma.user.findUnique({ where: { email: adminEmail } })
+  if (!existingUser) {
+    const hashedPassword = await bcrypt.hash(adminPassword, 10)
+    await prisma.user.create({
+      data: {
+        email: adminEmail,
+        name: adminName,
+        password: hashedPassword,
+        role: 'ADMIN',
+      },
+    })
+    console.log(`Seeded initial admin user: ${adminEmail}`)
+  }
+
+  const existingConfig = await prisma.syncConfig.findUnique({ where: { id: 'default' } })
+  if (!existingConfig) {
+    const rawAuthor = process.env.WP_SOURCE_AUTHOR_ID
+    const parsedAuthor = rawAuthor ? parseInt(rawAuthor, 10) : 959
+    await prisma.syncConfig.create({
+      data: {
+        id: 'default',
+        portalName: 'Sync Editorial',
+        sourceUrl: (process.env.WP_SOURCE_URL || 'https://www.brasilrealnews.com.br').replace(/\/+$/, ''),
+        sourceName: 'Brasil Real News (BRN)',
+        sourceDefaultAuthorId: Number.isNaN(parsedAuthor) ? 959 : parsedAuthor,
+        targetUrl: (process.env.WP_TARGET_URL || 'https://www.rabihnews.com.br').replace(/\/+$/, ''),
+        targetName: 'Rabih News (RN)',
+        targetUsername: process.env.WP_TARGET_USERNAME || '',
+        targetAppPassword: process.env.WP_TARGET_APP_PASSWORD || '',
+        defaultStatus: 'publish',
+        defaultDateMode: 'now',
+        rehostInlineImages: true,
+        fallbackCategoryId: 1,
+        alwaysIncludeFallback: true,
+        syncTags: true,
+        categoryMappingJson: '{}',
+        autoSyncEnabled: false,
+        autoSyncIntervalMinutes: 15,
+        autoSyncLookbackHours: 48,
+      },
+    })
+    console.log('Seeded default SyncConfig (BRN -> RabihNews)')
+  }
+}
+
+main()
+  .catch((e) => {
+    console.error('Seed error:', e)
+    process.exit(1)
+  })
+  .finally(async () => {
+    await prisma.$disconnect()
+  })

@@ -1,0 +1,122 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  password  String
+  role      String   @default("ADMIN")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model SyncConfig {
+  id                      String    @id @default("default")
+  portalName              String    @default("Sync Editorial")
+  sourceUrl               String    @default("https://www.brasilrealnews.com.br")
+  sourceName              String    @default("Brasil Real News (BRN)")
+  sourceDefaultAuthorId   Int?      @default(959)
+  targetUrl               String    @default("https://www.rabihnews.com.br")
+  targetName              String    @default("Rabih News (RN)")
+  targetUsername          String    @default("")
+  targetAppPassword       String    @default("")
+  defaultStatus           String    @default("publish") // publish | draft
+  defaultDateMode         String    @default("now") // now | original
+  rehostInlineImages      Boolean   @default(true)
+  fallbackCategoryId      Int       @default(1) // 1 = Todas Noticias no RabihNews
+  alwaysIncludeFallback   Boolean   @default(true)
+  syncTags                Boolean   @default(true)
+  categoryMappingJson     String    @default("{}") // JSON map: { "<sourceCatId>": <targetCatId> }
+  autoSyncEnabled         Boolean   @default(false)
+  autoSyncIntervalMinutes Int       @default(15)
+  autoSyncLookbackHours   Int       @default(48)
+  autoSyncLastRunAt       DateTime?
+  autoSyncLastStatus      String?
+  autoSyncLastMessage     String?
+  updatedAt               DateTime  @updatedAt
+}
+
+model SyncedPost {
+  id                  String   @id @default(cuid())
+  sourceUrl           String
+  sourcePostId        Int
+  sourceSlug          String
+  sourceTitle         String
+  sourceDate          String
+  sourceAuthorId      Int?
+  targetUrl           String
+  targetPostId        Int?
+  targetSlug          String?
+  targetLink          String?
+  targetStatus        String   @default("publish")
+  publishedAt         String?
+  status              String   @default("SYNCED") // SYNCED | FAILED
+  mode                String   @default("MANUAL") // MANUAL | BATCH | AUTO
+  rehostedImagesCount Int      @default(0)
+  errorMessage        String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([sourceUrl, sourcePostId, targetUrl])
+  @@index([sourcePostId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model SyncBatch {
+  id                 String          @id @default(cuid())
+  name               String
+  status             String          @default("QUEUED") // QUEUED | RUNNING | COMPLETED | CANCELLED | FAILED
+  totalItems         Int             @default(0)
+  processedItems     Int             @default(0)
+  successItems       Int             @default(0)
+  skippedItems       Int             @default(0)
+  failedItems        Int             @default(0)
+  targetStatus       String          @default("publish")
+  dateMode           String          @default("now") // now | original | custom
+  customStartDate    String?
+  staggerMinutes     Int             @default(0)
+  rehostInlineImages Boolean         @default(true)
+  createdAt          DateTime        @default(now())
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  items              SyncBatchItem[]
+
+  @@index([createdAt])
+}
+
+model SyncBatchItem {
+  id            String    @id @default(cuid())
+  batchId       String
+  batch         SyncBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  sourcePostId  Int
+  sourceTitle   String    @default("")
+  sourceDate    String    @default("")
+  status        String    @default("PENDING") // PENDING | PROCESSING | SUCCESS | SKIPPED | FAILED
+  targetPostId  Int?
+  targetLink    String?
+  scheduledDate String?
+  errorMessage  String?
+  processedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([batchId, status])
+}
+
+model SyncLog {
+  id        String   @id @default(cuid())
+  type      String // AUTO_SYNC | MANUAL | BATCH | SYSTEM
+  level     String   @default("INFO") // INFO | SUCCESS | WARN | ERROR
+  message   String
+  details   String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
