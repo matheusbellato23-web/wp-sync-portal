@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "node prisma/prepare-db.js && prisma db push --skip-generate && node prisma/seed.js && next dev",
-    "build": "node prisma/prepare-db.js && prisma generate && prisma db push && node prisma/seed.js && next build",
-    "start": "node prisma/prepare-db.js && prisma db push --skip-generate && node prisma/seed.js && next start",
+    "build": "prisma generate && next build",
+    "start": "node prisma/boot.js",
     "postinstall": "prisma generate",
     "lint": "next lint"
   },
