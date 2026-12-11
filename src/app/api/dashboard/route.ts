@@ -74,6 +74,8 @@ export async function GET() {
         hasCredentials: hasTargetCredentials(config),
         autoSyncEnabled: config.autoSyncEnabled,
         autoSyncIntervalMinutes: config.autoSyncIntervalMinutes,
+        autoSyncDurationPreset: config.autoSyncDurationPreset,
+        autoSyncExpiresAt: config.autoSyncExpiresAt,
         autoSyncLastRunAt: config.autoSyncLastRunAt,
         autoSyncLastStatus: config.autoSyncLastStatus,
         autoSyncLastMessage: config.autoSyncLastMessage,

@@ -7,7 +7,16 @@ import {
   normalizeBaseUrl,
   parseCategoryMapping,
 } from '@/lib/config'
+import { fromBrazilDateTimeLocal } from '@/lib/date'
 import { invalidateTargetIndexCache } from '@/lib/wp-client'
+
+const DURATION_HOURS: Record<string, number> = {
+  '24h': 24,
+  '3d': 72,
+  '7d': 168,
+  '15d': 360,
+  '30d': 720,
+}
 
 export async function GET() {
   const admin = await getCurrentAdmin()
@@ -35,6 +44,8 @@ export async function GET() {
       autoSyncEnabled: config.autoSyncEnabled,
       autoSyncIntervalMinutes: config.autoSyncIntervalMinutes,
       autoSyncLookbackHours: config.autoSyncLookbackHours,
+      autoSyncDurationPreset: config.autoSyncDurationPreset,
+      autoSyncExpiresAt: config.autoSyncExpiresAt,
       autoSyncLastRunAt: config.autoSyncLastRunAt,
       autoSyncLastStatus: config.autoSyncLastStatus,
       autoSyncLastMessage: config.autoSyncLastMessage,
@@ -120,6 +131,45 @@ export async function PUT(request: Request) {
     if (body.autoSyncLookbackHours !== undefined) {
       const hrs = Math.max(1, Math.min(720, Number(body.autoSyncLookbackHours) || 48))
       updateData.autoSyncLookbackHours = hrs
+    }
+
+    const allowedPresets = ['24h', '3d', '7d', '15d', '30d', 'custom', 'indefinite']
+    const requestedPreset =
+      typeof body.autoSyncDurationPreset === 'string' &&
+      allowedPresets.includes(body.autoSyncDurationPreset)
+        ? body.autoSyncDurationPreset
+        : current.autoSyncDurationPreset
+
+    if (typeof body.autoSyncDurationPreset === 'string' && allowedPresets.includes(body.autoSyncDurationPreset)) {
+      updateData.autoSyncDurationPreset = body.autoSyncDurationPreset
+    }
+
+    const willBeEnabled =
+      typeof body.autoSyncEnabled === 'boolean' ? body.autoSyncEnabled : current.autoSyncEnabled
+
+    if (!willBeEnabled) {
+      updateData.autoSyncExpiresAt = null
+    } else if (
+      body.autoSyncEnabled !== undefined ||
+      body.autoSyncDurationPreset !== undefined ||
+      body.autoSyncCustomUntil !== undefined
+    ) {
+      if (requestedPreset === 'indefinite') {
+        updateData.autoSyncExpiresAt = null
+      } else if (requestedPreset === 'custom') {
+        const parsedCustom = fromBrazilDateTimeLocal(body.autoSyncCustomUntil)
+        if (!parsedCustom || parsedCustom.getTime() <= Date.now() + 60_000) {
+          return NextResponse.json(
+            { error: 'Escolha uma data/hora futura válida para encerrar o Auto-Sync.' },
+            { status: 400 }
+          )
+        }
+        updateData.autoSyncExpiresAt = parsedCustom
+      } else if (DURATION_HOURS[requestedPreset]) {
+        updateData.autoSyncExpiresAt = new Date(
+          Date.now() + DURATION_HOURS[requestedPreset] * 60 * 60 * 1000
+        )
+      }
     }
 
     const updated = await prisma.syncConfig.update({

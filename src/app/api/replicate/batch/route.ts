@@ -61,7 +61,7 @@ export async function POST(request: Request) {
         ? body.name.trim().slice(0, 120)
         : `Lote de ${uniqueItems.length} matéria(s)`
 
-    const targetStatus = body.targetStatus === 'draft' ? 'draft' : 'publish'
+    const targetStatus = body.targetStatus === 'publish' ? 'publish' : 'draft'
     const dateMode =
       body.dateMode === 'original' || body.dateMode === 'custom' ? body.dateMode : 'now'
     const customStartDate =

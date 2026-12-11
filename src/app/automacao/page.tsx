@@ -12,9 +12,35 @@ import {
   Clock,
   FileText,
   Terminal,
+  Timer,
 } from 'lucide-react'
-import { formatBrDateTime } from '@/lib/date'
+import { formatBrDateTime, toBrazilDateTimeLocal } from '@/lib/date'
 import { apiUrl } from '@/lib/base-path'
+
+type DurationPreset = '24h' | '3d' | '7d' | '15d' | '30d' | 'custom' | 'indefinite'
+
+const DURATION_OPTIONS: Array<{ id: DurationPreset; label: string; hint: string }> = [
+  { id: '24h', label: '24 horas', hint: '1 dia' },
+  { id: '3d', label: '3 dias', hint: '72 horas' },
+  { id: '7d', label: '7 dias', hint: '1 semana' },
+  { id: '15d', label: '15 dias', hint: 'Quinzena' },
+  { id: '30d', label: '30 dias', hint: '1 mês' },
+  { id: 'custom', label: 'Data personalizada', hint: 'Escolher dia e hora' },
+  { id: 'indefinite', label: 'Sem prazo', hint: 'Até desativar' },
+]
+
+function formatRemainingTime(expiresAtIso: string | null): string {
+  if (!expiresAtIso) return ''
+  const diffMs = new Date(expiresAtIso).getTime() - Date.now()
+  if (diffMs <= 0) return 'Prazo encerrado'
+  const totalMins = Math.floor(diffMs / 60_000)
+  const days = Math.floor(totalMins / (60 * 24))
+  const hours = Math.floor((totalMins % (60 * 24)) / 60)
+  const mins = totalMins % 60
+  if (days > 0) return `restam ${days}d ${hours}h`
+  if (hours > 0) return `restam ${hours}h ${mins}min`
+  return `restam ${mins}min`
+}
 
 export default function AutomacaoPage() {
   const [loading, setLoading] = useState(true)
@@ -23,9 +49,12 @@ export default function AutomacaoPage() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
 
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
+  const [durationPreset, setDurationPreset] = useState<DurationPreset>('7d')
+  const [customUntil, setCustomUntil] = useState('')
+  const [expiresAt, setExpiresAt] = useState<string | null>(null)
   const [intervalMinutes, setIntervalMinutes] = useState(15)
   const [lookbackHours, setLookbackHours] = useState(48)
-  const [defaultStatus, setDefaultStatus] = useState<'publish' | 'draft'>('publish')
+  const [defaultStatus, setDefaultStatus] = useState<'draft' | 'publish'>('draft')
   const [defaultDateMode, setDefaultDateMode] = useState<'now' | 'original'>('now')
   const [rehostInlineImages, setRehostInlineImages] = useState(true)
   const [lastRunAt, setLastRunAt] = useState<string | null>(null)
@@ -47,9 +76,16 @@ export default function AutomacaoPage() {
       if (cfgRes.ok) {
         const { config } = await cfgRes.json()
         setAutoSyncEnabled(Boolean(config.autoSyncEnabled))
+        setDurationPreset((config.autoSyncDurationPreset as DurationPreset) || '7d')
+        setExpiresAt(config.autoSyncExpiresAt || null)
+        if (config.autoSyncExpiresAt) {
+          setCustomUntil(toBrazilDateTimeLocal(config.autoSyncExpiresAt))
+        } else {
+          setCustomUntil(toBrazilDateTimeLocal(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)))
+        }
         setIntervalMinutes(config.autoSyncIntervalMinutes || 15)
         setLookbackHours(config.autoSyncLookbackHours || 48)
-        setDefaultStatus(config.defaultStatus === 'draft' ? 'draft' : 'publish')
+        setDefaultStatus(config.defaultStatus === 'publish' ? 'publish' : 'draft')
         setDefaultDateMode(config.defaultDateMode === 'original' ? 'original' : 'now')
         setRehostInlineImages(Boolean(config.rehostInlineImages))
         setLastRunAt(config.autoSyncLastRunAt)
@@ -81,6 +117,8 @@ export default function AutomacaoPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           autoSyncEnabled,
+          autoSyncDurationPreset: durationPreset,
+          autoSyncCustomUntil: durationPreset === 'custom' ? customUntil : undefined,
           autoSyncIntervalMinutes: intervalMinutes,
           autoSyncLookbackHours: lookbackHours,
           defaultStatus,
@@ -90,7 +128,16 @@ export default function AutomacaoPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Erro ao salvar.')
-      setFeedback({ type: 'success', msg: 'Configurações de Auto-Sync salvas com sucesso!' })
+
+      setExpiresAt(data.config?.autoSyncExpiresAt || null)
+      setFeedback({
+        type: 'success',
+        msg: autoSyncEnabled
+          ? data.config?.autoSyncExpiresAt
+            ? `Auto-Sync ativado! Ele funcionará automaticamente até ${formatBrDateTime(data.config.autoSyncExpiresAt)} e depois desligará sozinho.`
+            : 'Auto-Sync ativado por tempo indeterminado (até você desativar manualmente).'
+          : 'Auto-Sync desativado. Nenhuma matéria será enviada automaticamente.',
+      })
       window.dispatchEvent(new Event('wpsync-config-updated'))
     } catch (err: any) {
       setFeedback({ type: 'error', msg: err?.message || 'Erro ao salvar.' })
@@ -110,7 +157,7 @@ export default function AutomacaoPage() {
       setFeedback({
         type: s.failed > 0 ? 'error' : 'success',
         msg: s.ran
-          ? `Verificação concluída: ${s.checked} verificada(s), ${s.replicated} replicada(s), ${s.skipped} já existente(s), ${s.failed} erro(s).`
+          ? `Verificação concluída: ${s.checked} verificada(s), ${s.replicated} enviada(s), ${s.skipped} já existente(s), ${s.failed} erro(s).`
           : s.reason || 'Não executado.',
       })
       await loadAll()
@@ -139,7 +186,7 @@ export default function AutomacaoPage() {
             <span>Auto-Sync & Histórico</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Ative o modo automático para replicar novas matérias assim que forem publicadas na origem.
+            Escolha se deseja ativar o sincronismo automático, por quanto tempo ele deve ficar ativo e se envia como rascunho ou publicado.
           </p>
         </div>
 
@@ -189,16 +236,20 @@ export default function AutomacaoPage() {
             </div>
             <div>
               <h2 className="font-archivo-black text-base text-editorial-black">
-                Replicação Automática Contínua
+                Sincronismo Automático
               </h2>
               <p className="text-xs text-slate-500">
-                Quando ligada, o servidor verifica novas matérias da autora padrão na origem e publica automaticamente no destino sem duplicar.
+                Desativado por padrão. Ative apenas quando quiser sincronizar novas matérias automaticamente pelo período escolhido abaixo.
               </p>
             </div>
           </div>
 
           <label className="inline-flex items-center gap-3 cursor-pointer shrink-0">
-            <span className="text-xs font-bold text-slate-700">
+            <span
+              className={`text-xs font-bold ${
+                autoSyncEnabled ? 'text-emerald-700' : 'text-slate-500'
+              }`}
+            >
               {autoSyncEnabled ? 'ATIVADO' : 'DESATIVADO'}
             </span>
             <button
@@ -219,10 +270,85 @@ export default function AutomacaoPage() {
           </label>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+        {/* Active countdown banner */}
+        {autoSyncEnabled && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+            <div className="flex items-center gap-2 font-semibold">
+              <Timer size={16} className="text-emerald-600 shrink-0" />
+              {expiresAt ? (
+                <span>
+                  Prazo atual: ativo até <strong>{formatBrDateTime(expiresAt)}</strong> (
+                  {formatRemainingTime(expiresAt)}) — após isso, desliga automaticamente.
+                </span>
+              ) : (
+                <span>
+                  Prazo atual: <strong>tempo indeterminado</strong> (ativo até você desativar manualmente).
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Duration Selector */}
+        <div className="space-y-2.5">
+          <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+            Por quanto tempo manter o sincronismo automático ativo?
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+            {DURATION_OPTIONS.map((opt) => {
+              const selected = durationPreset === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDurationPreset(opt.id)}
+                  className={`p-2.5 rounded-lg border text-left transition-all ${
+                    selected
+                      ? 'border-primary bg-primary/10 text-primary shadow-sm'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="block text-xs font-bold">{opt.label}</span>
+                  <span className="block text-[10px] opacity-75 mt-0.5">{opt.hint}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {durationPreset === 'custom' && (
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 max-w-sm space-y-1.5">
+              <label className="block text-[11px] font-bold uppercase text-slate-600">
+                Encerrar automaticamente em (Horário de Brasília)
+              </label>
+              <input
+                type="datetime-local"
+                value={customUntil}
+                onChange={(e) => setCustomUntil(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Fine controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs pt-2 border-t border-slate-100">
           <div>
             <label className="block font-bold uppercase text-slate-600 mb-1">
-              Verificar a cada (minutos)
+              Como enviar no destino
+            </label>
+            <select
+              value={defaultStatus}
+              onChange={(e) => setDefaultStatus(e.target.value as 'draft' | 'publish')}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold"
+            >
+              <option value="draft">Salvar como Rascunho (Recomendado)</option>
+              <option value="publish">Publicar direto</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block font-bold uppercase text-slate-600 mb-1">
+              Verificar a cada
             </label>
             <select
               value={intervalMinutes}
@@ -239,7 +365,7 @@ export default function AutomacaoPage() {
 
           <div>
             <label className="block font-bold uppercase text-slate-600 mb-1">
-              Janela de monitoramento
+              Janela de verificação
             </label>
             <select
               value={lookbackHours}
@@ -255,21 +381,7 @@ export default function AutomacaoPage() {
 
           <div>
             <label className="block font-bold uppercase text-slate-600 mb-1">
-              Status padrão no destino
-            </label>
-            <select
-              value={defaultStatus}
-              onChange={(e) => setDefaultStatus(e.target.value as any)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-            >
-              <option value="publish">Publicar direto</option>
-              <option value="draft">Salvar como Rascunho</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-bold uppercase text-slate-600 mb-1">
-              Horário padrão na publicação
+              Horário da matéria
             </label>
             <select
               value={defaultDateMode}
@@ -370,7 +482,7 @@ export default function AutomacaoPage() {
                   <div className="min-w-0">
                     <p className="font-bold text-slate-800 truncate">{p.sourceTitle}</p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Origem #{p.sourcePostId} → Destino #{p.targetPostId || '—'} ·{' '}
+                      Origem #{p.sourcePostId} → Destino #{p.targetPostId || '—'} ({p.targetStatus}) ·{' '}
                       {formatBrDateTime(p.updatedAt)} · Modo: <strong>{p.mode}</strong> ·{' '}
                       {p.rehostedImagesCount} foto(s)
                     </p>

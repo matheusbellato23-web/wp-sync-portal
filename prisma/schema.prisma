@@ -28,7 +28,7 @@ model SyncConfig {
   targetName              String    @default("Rabih News (RN)")
   targetUsername          String    @default("")
   targetAppPassword       String    @default("")
-  defaultStatus           String    @default("publish") // publish | draft
+  defaultStatus           String    @default("draft") // draft | publish
   defaultDateMode         String    @default("now") // now | original
   rehostInlineImages      Boolean   @default(true)
   fallbackCategoryId      Int       @default(1) // 1 = Todas Noticias no RabihNews
@@ -38,6 +38,8 @@ model SyncConfig {
   autoSyncEnabled         Boolean   @default(false)
   autoSyncIntervalMinutes Int       @default(15)
   autoSyncLookbackHours   Int       @default(48)
+  autoSyncDurationPreset  String    @default("7d") // 24h | 3d | 7d | 15d | 30d | custom | indefinite
+  autoSyncExpiresAt       DateTime?
   autoSyncLastRunAt       DateTime?
   autoSyncLastStatus      String?
   autoSyncLastMessage     String?

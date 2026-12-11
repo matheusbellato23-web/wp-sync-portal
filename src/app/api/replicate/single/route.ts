@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       tagNames: Array.isArray(body.tagNames)
         ? body.tagNames.map(String).filter(Boolean)
         : undefined,
-      status: body.status === 'draft' ? 'draft' : 'publish',
+      status: body.status === 'publish' ? 'publish' : 'draft',
       dateMode:
         body.dateMode === 'original' || body.dateMode === 'custom' ? body.dateMode : 'now',
       customDateBrazil:

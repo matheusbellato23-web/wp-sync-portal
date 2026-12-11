@@ -23,7 +23,7 @@ export async function getSyncConfig(): Promise<SyncConfig> {
         targetName: 'Rabih News (RN)',
         targetUsername: process.env.WP_TARGET_USERNAME || '',
         targetAppPassword: process.env.WP_TARGET_APP_PASSWORD || '',
-        defaultStatus: 'publish',
+        defaultStatus: 'draft',
         defaultDateMode: 'now',
         rehostInlineImages: true,
         fallbackCategoryId: 1,
@@ -33,9 +33,39 @@ export async function getSyncConfig(): Promise<SyncConfig> {
         autoSyncEnabled: false,
         autoSyncIntervalMinutes: 15,
         autoSyncLookbackHours: 48,
+        autoSyncDurationPreset: '7d',
+        autoSyncExpiresAt: null,
       },
     })
   }
+
+  // Auto-disable if scheduled Auto-Sync window already expired
+  if (
+    config.autoSyncEnabled &&
+    config.autoSyncExpiresAt &&
+    Date.now() >= config.autoSyncExpiresAt.getTime()
+  ) {
+    config = await prisma.syncConfig.update({
+      where: { id: 'default' },
+      data: {
+        autoSyncEnabled: false,
+        autoSyncLastStatus: 'OK',
+        autoSyncLastMessage:
+          'Auto-Sync encerrado automaticamente ao final do prazo configurado.',
+      },
+    })
+    await prisma.syncLog
+      .create({
+        data: {
+          type: 'AUTO_SYNC',
+          level: 'INFO',
+          message:
+            'Auto-Sync desativado automaticamente ao atingir a data/hora limite configurada.',
+        },
+      })
+      .catch(() => {})
+  }
+
   return config
 }
 

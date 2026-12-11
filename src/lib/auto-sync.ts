@@ -132,7 +132,7 @@ export async function runAutoSyncCycle(options: { force?: boolean } = {}): Promi
 
       try {
         await replicateSourcePost(post.id, {
-          status: config.defaultStatus === 'draft' ? 'draft' : 'publish',
+          status: config.defaultStatus === 'publish' ? 'publish' : 'draft',
           dateMode: config.defaultDateMode === 'original' ? 'original' : 'now',
           rehostInlineImages: config.rehostInlineImages,
           mode: 'AUTO',

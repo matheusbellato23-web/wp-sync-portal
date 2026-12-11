@@ -299,23 +299,21 @@ export default function EditarReplicacaoPage() {
             type="button"
             disabled={submitting || !payload.defaults.hasCredentials}
             onClick={() => handleReplicate('draft')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 bg-primary hover:bg-primary-dark text-white text-xs sm:text-sm font-bold uppercase tracking-wider px-5 py-2.5 rounded-lg shadow hover:shadow-md transition-all disabled:opacity-50"
           >
-            <FileEdit size={14} />
-            <span>Enviar como Rascunho</span>
+            {submitting ? <Loader2 size={15} className="animate-spin" /> : <FileEdit size={15} />}
+            <span>{submitting ? 'Enviando...' : 'Salvar como Rascunho'}</span>
           </button>
 
           <button
             type="button"
             disabled={submitting || !payload.defaults.hasCredentials}
             onClick={() => handleReplicate('publish')}
-            className="inline-flex items-center gap-2 bg-primary hover:bg-primary-dark text-white text-xs sm:text-sm font-bold uppercase tracking-wider px-5 py-2.5 rounded-lg shadow hover:shadow-md transition-all disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-emerald-600 bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-800 text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50"
           >
-            {submitting ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+            <Send size={14} />
             <span>
-              {submitting
-                ? 'Replicando...'
-                : isFutureSchedule
+              {isFutureSchedule
                 ? `Agendar no ${payload.defaults.targetName}`
                 : `Publicar no ${payload.defaults.targetName}`}
             </span>
@@ -716,20 +714,20 @@ export default function EditarReplicacaoPage() {
           type="button"
           disabled={submitting || !payload.defaults.hasCredentials}
           onClick={() => handleReplicate('draft')}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 bg-slate-50 text-xs font-bold text-slate-700 disabled:opacity-50"
+          className="flex-[1.5] inline-flex items-center justify-center gap-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold uppercase tracking-wider px-4 py-2.5 rounded-lg shadow disabled:opacity-50"
         >
-          <FileEdit size={14} />
-          <span>Rascunho</span>
+          {submitting ? <Loader2 size={14} className="animate-spin" /> : <FileEdit size={14} />}
+          <span>{submitting ? 'Enviando...' : 'Enviar Rascunho'}</span>
         </button>
 
         <button
           type="button"
           disabled={submitting || !payload.defaults.hasCredentials}
           onClick={() => handleReplicate('publish')}
-          className="flex-[1.5] inline-flex items-center justify-center gap-1.5 bg-primary hover:bg-primary-dark text-white text-xs font-bold uppercase tracking-wider px-4 py-2.5 rounded-lg shadow disabled:opacity-50"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-emerald-600 bg-emerald-50 text-xs font-bold text-emerald-800 disabled:opacity-50"
         >
-          {submitting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-          <span>{submitting ? 'Enviando...' : isFutureSchedule ? 'Agendar' : 'Publicar Agora'}</span>
+          <Send size={14} />
+          <span>{isFutureSchedule ? 'Agendar' : 'Publicar'}</span>
         </button>
       </div>
     </div>

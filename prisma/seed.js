@@ -37,7 +37,7 @@ async function main() {
         targetName: 'Rabih News (RN)',
         targetUsername: process.env.WP_TARGET_USERNAME || '',
         targetAppPassword: process.env.WP_TARGET_APP_PASSWORD || '',
-        defaultStatus: 'publish',
+        defaultStatus: 'draft',
         defaultDateMode: 'now',
         rehostInlineImages: true,
         fallbackCategoryId: 1,
@@ -47,9 +47,16 @@ async function main() {
         autoSyncEnabled: false,
         autoSyncIntervalMinutes: 15,
         autoSyncLookbackHours: 48,
+        autoSyncDurationPreset: '7d',
+        autoSyncExpiresAt: null,
       },
     })
     console.log('Seeded default SyncConfig (BRN -> RabihNews)')
+  } else if (!existingConfig.autoSyncEnabled && !existingConfig.autoSyncLastRunAt && existingConfig.defaultStatus === 'publish') {
+    await prisma.syncConfig.update({
+      where: { id: 'default' },
+      data: { defaultStatus: 'draft' },
+    })
   }
 }
 

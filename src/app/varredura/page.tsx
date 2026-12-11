@@ -102,6 +102,7 @@ export default function VarreduraPage() {
 
   // Selection & Quick Actions
   const [selectedMap, setSelectedMap] = useState<Record<number, SelectedItem>>({})
+  const [quickSendStatus, setQuickSendStatus] = useState<'draft' | 'publish'>('draft')
   const [replicatingId, setReplicatingId] = useState<number | null>(null)
   const [collectingAll, setCollectingAll] = useState(false)
 
@@ -109,7 +110,7 @@ export default function VarreduraPage() {
   const [batchModalOpen, setBatchModalOpen] = useState(false)
   const [batchItemsToSubmit, setBatchItemsToSubmit] = useState<SelectedItem[]>([])
   const [batchName, setBatchName] = useState('')
-  const [batchStatus, setBatchStatus] = useState<'publish' | 'draft'>('publish')
+  const [batchStatus, setBatchStatus] = useState<'publish' | 'draft'>('draft')
   const [batchDateMode, setBatchDateMode] = useState<'now' | 'original' | 'custom'>('now')
   const [batchCustomDate, setBatchCustomDate] = useState('')
   const [batchStaggerMin, setBatchStaggerMin] = useState(0)
@@ -243,7 +244,7 @@ export default function VarreduraPage() {
         body: JSON.stringify({
           sourcePostId: post.id,
           dateMode: 'now',
-          status: 'publish',
+          status: quickSendStatus,
         }),
       })
       const data = await res.json()
@@ -251,7 +252,10 @@ export default function VarreduraPage() {
 
       setToast({
         type: 'success',
-        msg: `Matéria "${post.title}" replicada com sucesso no ${targetName}!`,
+        msg:
+          quickSendStatus === 'draft'
+            ? `Matéria "${post.title}" enviada como RASCUNHO no ${targetName}!`
+            : `Matéria "${post.title}" publicada no ${targetName}!`,
       })
       setSelectedMap((prev) => {
         const next = { ...prev }
@@ -560,7 +564,18 @@ export default function VarreduraPage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+              <span>Envio rápido:</span>
+              <select
+                value={quickSendStatus}
+                onChange={(e) => setQuickSendStatus(e.target.value as 'draft' | 'publish')}
+                className="bg-transparent font-bold text-primary focus:outline-none cursor-pointer"
+              >
+                <option value="draft">Salvar como Rascunho (Padrão)</option>
+                <option value="publish">Publicar direto</option>
+              </select>
+            </label>
             <button
               type="button"
               onClick={selectAllPendingOnPage}
@@ -720,14 +735,24 @@ export default function VarreduraPage() {
                           ? 'border border-slate-300 bg-slate-50 text-slate-600 hover:bg-slate-100'
                           : 'bg-primary hover:bg-primary-dark text-white shadow-sm'
                       }`}
-                      title="Replicar imediatamente com a hora atual"
+                      title={
+                        quickSendStatus === 'draft'
+                          ? 'Enviar como rascunho no destino (não publica direto)'
+                          : 'Publicar imediatamente no destino com a hora atual'
+                      }
                     >
                       {replicatingId === post.id ? (
                         <Loader2 size={13} className="animate-spin" />
                       ) : (
                         <Send size={13} />
                       )}
-                      <span>{isSynced ? 'Reenviar' : 'Replicar'}</span>
+                      <span>
+                        {isSynced
+                          ? 'Reenviar'
+                          : quickSendStatus === 'draft'
+                          ? 'Enviar Rascunho'
+                          : 'Publicar'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -843,8 +868,8 @@ export default function VarreduraPage() {
                     onChange={(e) => setBatchStatus(e.target.value as any)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
                   >
+                    <option value="draft">Salvar como Rascunho (Padrão)</option>
                     <option value="publish">Publicar imediatamente</option>
-                    <option value="draft">Salvar como Rascunho</option>
                   </select>
                 </div>
 

@@ -284,7 +284,7 @@ export async function replicateSourcePost(
   const coverUrl =
     overrides.coverImageUrl !== undefined ? overrides.coverImageUrl : sourcePost.featuredImageUrl
   const shouldRehostInline = overrides.rehostInlineImages ?? config.rehostInlineImages
-  const requestedStatus = overrides.status ?? (config.defaultStatus === 'draft' ? 'draft' : 'publish')
+  const requestedStatus = overrides.status ?? (config.defaultStatus === 'publish' ? 'publish' : 'draft')
   const mode = overrides.mode ?? 'MANUAL'
 
   // 2. Resolve categories

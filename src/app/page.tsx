@@ -28,6 +28,8 @@ interface DashboardData {
     hasCredentials: boolean
     autoSyncEnabled: boolean
     autoSyncIntervalMinutes: number
+    autoSyncDurationPreset?: string
+    autoSyncExpiresAt?: string | null
     autoSyncLastRunAt: string | null
     autoSyncLastStatus: string | null
     autoSyncLastMessage: string | null
@@ -253,19 +255,18 @@ export default function DashboardPage() {
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="text-[11px] text-slate-500 truncate">
-              {data?.config.autoSyncLastRunAt
-                ? `Última: ${formatBrDateTime(data.config.autoSyncLastRunAt)}`
-                : 'Ainda não executado'}
+              {data?.config.autoSyncEnabled && data?.config.autoSyncExpiresAt
+                ? `Até ${formatBrDateTime(data.config.autoSyncExpiresAt)}`
+                : data?.config.autoSyncEnabled
+                ? 'Sem prazo definido'
+                : 'Desligado (manual)'}
             </span>
-            <button
-              type="button"
-              onClick={handleRunAutoNow}
-              disabled={runningAuto || !data?.config.hasCredentials}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline disabled:opacity-40 shrink-0"
+            <Link
+              href="/automacao"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline shrink-0"
             >
-              {runningAuto ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
-              <span>Rodar</span>
-            </button>
+              <span>Configurar</span>
+            </Link>
           </div>
         </div>
       </div>
