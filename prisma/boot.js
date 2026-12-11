@@ -35,8 +35,8 @@ function runSync(scriptPath, args = []) {
 }
 
 const prismaCli = path.join(process.cwd(), 'node_modules', 'prisma', 'build', 'index.js')
-const nextCli = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next')
 const seedScript = path.join(process.cwd(), 'prisma', 'seed.js')
+const serverScript = path.join(process.cwd(), 'server.js')
 
 console.log('[boot] 1/3 Pushing Prisma schema to SQLite...')
 runSync(prismaCli, ['db', 'push', '--skip-generate'])
@@ -44,14 +44,14 @@ runSync(prismaCli, ['db', 'push', '--skip-generate'])
 console.log('[boot] 2/3 Running seed...')
 runSync(seedScript)
 
-// Always bind to 0.0.0.0 (never use process.env.HOSTNAME, which Docker sets to container ID)
-const port = process.env.PORT || '3000'
-const bindHost = process.env.BIND_HOST || '0.0.0.0'
-console.log(`[boot] 3/3 Starting Next.js on http://${bindHost}:${port} (basePath=${process.env.NEXT_PUBLIC_BASE_PATH || '/'})`)
-
-const child = spawn(process.execPath, [nextCli, 'start', '-H', bindHost, '-p', port], {
+console.log('[boot] 3/3 Launching StripPrefix-compatible Next.js server...')
+const child = spawn(process.execPath, [serverScript], {
   stdio: 'inherit',
-  env: process.env,
+  env: {
+    ...process.env,
+    NODE_ENV: 'production',
+    BIND_HOST: process.env.BIND_HOST || '0.0.0.0',
+  },
 })
 
 process.on('SIGTERM', () => child.kill('SIGTERM'))
