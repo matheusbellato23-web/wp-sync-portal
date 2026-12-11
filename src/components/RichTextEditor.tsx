@@ -12,6 +12,7 @@ import Highlight from '@tiptap/extension-highlight'
 import FontFamily from '@tiptap/extension-font-family'
 import { Extension, Node, mergeAttributes } from '@tiptap/core'
 import { formatArticleHtml } from '@/lib/formatArticleHtml'
+import { apiUrl } from '@/lib/base-path'
 import {
   Bold,
   Italic,
@@ -323,7 +324,7 @@ async function uploadImageToServer(file: File): Promise<string | null> {
   try {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await fetch('/api/upload', { method: 'POST', body: fd })
+    const res = await fetch(apiUrl('/api/upload'), { method: 'POST', body: fd })
     const data = await res.json()
     return res.ok && data.url ? data.url : null
   } catch {

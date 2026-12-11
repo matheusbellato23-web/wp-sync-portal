@@ -13,6 +13,7 @@ import {
   Lock,
   ShieldCheck,
 } from 'lucide-react'
+import { apiUrl } from '@/lib/base-path'
 
 interface WpUser {
   id: number
@@ -62,9 +63,9 @@ export default function ConfiguracoesPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/settings', { cache: 'no-store' }).then((r) => r.json()),
-      fetch('/api/wp/metadata', { cache: 'no-store' }).then((r) => r.json()),
-      fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()),
+      fetch(apiUrl('/api/settings'), { cache: 'no-store' }).then((r) => r.json()),
+      fetch(apiUrl('/api/wp/metadata'), { cache: 'no-store' }).then((r) => r.json()),
+      fetch(apiUrl('/api/auth/me'), { cache: 'no-store' }).then((r) => r.json()),
     ])
       .then(([cfgData, metaData, meData]) => {
         if (cfgData.config) {
@@ -94,7 +95,7 @@ export default function ConfiguracoesPage() {
     setSaving(true)
     setFeedback(null)
     try {
-      const res = await fetch('/api/settings', {
+      const res = await fetch(apiUrl('/api/settings'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -128,7 +129,7 @@ export default function ConfiguracoesPage() {
     setTesting(true)
     setTestResult(null)
     try {
-      const res = await fetch('/api/wp/test-connection', {
+      const res = await fetch(apiUrl('/api/wp/test-connection'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -155,7 +156,7 @@ export default function ConfiguracoesPage() {
     setSavingProfile(true)
     setFeedback(null)
     try {
-      const res = await fetch('/api/auth/me', {
+      const res = await fetch(apiUrl('/api/auth/me'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

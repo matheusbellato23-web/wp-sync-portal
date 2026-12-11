@@ -3,6 +3,11 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --font-archivo: 'Archivo', sans-serif;
+    --font-archivo-black: 'Archivo Black', sans-serif;
+    --font-source-serif: 'Source Serif 4', serif;
+  }
   * {
     box-sizing: border-box;
   }

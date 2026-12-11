@@ -2,6 +2,7 @@ import { cookies } from 'next/headers'
 import type { NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/prisma'
+import { BASE_PATH } from '@/lib/base-path'
 
 const JWT_SECRET = process.env.JWT_SECRET || 'wp_sync_portal_fallback_jwt_secret_2026'
 export const SESSION_COOKIE_NAME = 'wpsync_admin_token'
@@ -88,7 +89,7 @@ export function setAdminSessionCookie(
     httpOnly: true,
     secure,
     sameSite: 'lax',
-    path: '/',
+    path: BASE_PATH || '/',
     maxAge: 7 * 24 * 60 * 60,
   })
 }

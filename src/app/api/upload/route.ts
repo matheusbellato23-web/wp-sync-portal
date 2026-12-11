@@ -3,6 +3,7 @@ import path from 'path'
 import fs from 'fs/promises'
 import crypto from 'crypto'
 import { getCurrentAdmin } from '@/lib/auth'
+import { apiUrl } from '@/lib/base-path'
 
 const ALLOWED_TYPES: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
     const arrayBuffer = await file.arrayBuffer()
     await fs.writeFile(path.join(uploadsDir, filename), Buffer.from(arrayBuffer))
 
-    return NextResponse.json({ ok: true, url: `/api/uploads/${filename}` })
+    return NextResponse.json({ ok: true, url: apiUrl(`/api/uploads/${filename}`) })
   } catch (err) {
     console.error('Upload error:', err)
     return NextResponse.json({ error: 'Erro ao salvar imagem.' }, { status: 500 })

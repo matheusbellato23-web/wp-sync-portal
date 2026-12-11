@@ -17,6 +17,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { formatBrDateTime } from '@/lib/date'
+import { apiUrl } from '@/lib/base-path'
 
 interface DashboardData {
   config: {
@@ -74,7 +75,7 @@ export default function DashboardPage() {
   const loadDashboard = async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/dashboard', { cache: 'no-store' })
+      const res = await fetch(apiUrl('/api/dashboard'), { cache: 'no-store' })
       if (res.ok) {
         const json = await res.json()
         setData(json)
@@ -92,7 +93,7 @@ export default function DashboardPage() {
     setRunningAuto(true)
     setAutoMsg('')
     try {
-      const res = await fetch('/api/auto-sync/run', { method: 'POST' })
+      const res = await fetch(apiUrl('/api/auto-sync/run'), { method: 'POST' })
       const json = await res.json()
       if (res.ok && json.summary) {
         const s = json.summary

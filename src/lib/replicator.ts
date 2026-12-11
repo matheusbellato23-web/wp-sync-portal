@@ -1,6 +1,7 @@
 import path from 'path'
 import fs from 'fs/promises'
 import { prisma } from '@/lib/prisma'
+import { apiUrl } from '@/lib/base-path'
 import {
   getSyncConfig,
   hasTargetCredentials,
@@ -145,7 +146,10 @@ async function rehostInlineHtmlImages(params: {
     let uploaded = uploadedMap.get(originalSrc)
     if (!uploaded) {
       try {
-        if (originalSrc.startsWith('/api/uploads/')) {
+        if (
+          originalSrc.startsWith('/api/uploads/') ||
+          originalSrc.startsWith(apiUrl('/api/uploads/'))
+        ) {
           const filename = path.basename(originalSrc)
           const localPath = path.join(process.cwd(), 'public', 'uploads', filename)
           const buf = await fs.readFile(localPath)
@@ -210,7 +214,7 @@ async function uploadCoverMedia(params: {
   if (!url) return undefined
 
   try {
-    if (url.startsWith('/api/uploads/')) {
+    if (url.startsWith('/api/uploads/') || url.startsWith(apiUrl('/api/uploads/'))) {
       const filename = path.basename(url)
       const localPath = path.join(process.cwd(), 'public', 'uploads', filename)
       const buf = await fs.readFile(localPath)

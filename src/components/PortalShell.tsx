@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useState, useEffect } from 'react'
+import { apiUrl } from '@/lib/base-path'
 import {
   LayoutDashboard,
   Radar,
@@ -71,7 +72,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
     let active = true
     const loadSession = async () => {
       try {
-        const res = await fetch('/api/auth/me', { cache: 'no-store' })
+        const res = await fetch(apiUrl('/api/auth/me'), { cache: 'no-store' })
         if (res.status === 401) {
           if (active) {
             setCheckingAuth(false)
@@ -83,7 +84,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
           const data = await res.json()
           if (active) setUser(data.user)
         }
-        const cfgRes = await fetch('/api/settings', { cache: 'no-store' })
+        const cfgRes = await fetch(apiUrl('/api/settings'), { cache: 'no-store' })
         if (cfgRes.ok) {
           const cfgData = await cfgRes.json()
           if (active && cfgData.config) {
@@ -126,7 +127,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
 
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' })
+      await fetch(apiUrl('/api/auth/logout'), { method: 'POST' })
     } finally {
       router.replace('/login')
       router.refresh()

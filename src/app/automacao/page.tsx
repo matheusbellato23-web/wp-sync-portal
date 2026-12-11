@@ -14,6 +14,7 @@ import {
   Terminal,
 } from 'lucide-react'
 import { formatBrDateTime } from '@/lib/date'
+import { apiUrl } from '@/lib/base-path'
 
 export default function AutomacaoPage() {
   const [loading, setLoading] = useState(true)
@@ -40,8 +41,8 @@ export default function AutomacaoPage() {
     setLoading(true)
     try {
       const [cfgRes, histRes] = await Promise.all([
-        fetch('/api/settings', { cache: 'no-store' }),
-        fetch('/api/history?limit=80', { cache: 'no-store' }),
+        fetch(apiUrl('/api/settings'), { cache: 'no-store' }),
+        fetch(apiUrl('/api/history?limit=80'), { cache: 'no-store' }),
       ])
       if (cfgRes.ok) {
         const { config } = await cfgRes.json()
@@ -75,7 +76,7 @@ export default function AutomacaoPage() {
     setSaving(true)
     setFeedback(null)
     try {
-      const res = await fetch('/api/settings', {
+      const res = await fetch(apiUrl('/api/settings'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -102,7 +103,7 @@ export default function AutomacaoPage() {
     setRunning(true)
     setFeedback(null)
     try {
-      const res = await fetch('/api/auto-sync/run', { method: 'POST' })
+      const res = await fetch(apiUrl('/api/auto-sync/run'), { method: 'POST' })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Erro ao executar.')
       const s = data.summary

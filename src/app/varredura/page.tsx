@@ -29,6 +29,7 @@ import {
   toBrazilDateOnly,
   toBrazilDateTimeLocal,
 } from '@/lib/date'
+import { apiUrl } from '@/lib/base-path'
 
 interface WpUser {
   id: number
@@ -118,7 +119,7 @@ export default function VarreduraPage() {
   // Load metadata once
   useEffect(() => {
     setBatchCustomDate(toBrazilDateTimeLocal(new Date()))
-    fetch('/api/wp/metadata', { cache: 'no-store' })
+    fetch(apiUrl('/api/wp/metadata'), { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d.sourceUsers)) setAuthors(d.sourceUsers)
@@ -153,7 +154,7 @@ export default function VarreduraPage() {
         qs.set('perPage', '20')
         if (forceRefresh) qs.set('refresh', '1')
 
-        const res = await fetch(`/api/scan?${qs.toString()}`, { cache: 'no-store' })
+        const res = await fetch(apiUrl(`/api/scan?${qs.toString()}`), { cache: 'no-store' })
         const data = await res.json()
         if (!res.ok) {
           throw new Error(data.error || 'Erro ao carregar matérias.')
@@ -236,7 +237,7 @@ export default function VarreduraPage() {
     setReplicatingId(post.id)
     setToast(null)
     try {
-      const res = await fetch('/api/replicate/single', {
+      const res = await fetch(apiUrl('/api/replicate/single'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -278,7 +279,7 @@ export default function VarreduraPage() {
     setCollectingAll(true)
     setToast(null)
     try {
-      const res = await fetch('/api/scan/all-pending', {
+      const res = await fetch(apiUrl('/api/scan/all-pending'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -316,7 +317,7 @@ export default function VarreduraPage() {
     if (batchItemsToSubmit.length === 0) return
     setSubmittingBatch(true)
     try {
-      const res = await fetch('/api/replicate/batch', {
+      const res = await fetch(apiUrl('/api/replicate/batch'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -17,6 +17,7 @@ import {
   Radar,
 } from 'lucide-react'
 import { formatBrDateTime } from '@/lib/date'
+import { apiUrl } from '@/lib/base-path'
 
 interface BatchSummary {
   id: string
@@ -62,7 +63,7 @@ function LotesContent() {
   const [actionLoading, setActionLoading] = useState(false)
 
   const loadBatches = useCallback(async () => {
-    const res = await fetch('/api/replicate/batch', { cache: 'no-store' })
+    const res = await fetch(apiUrl('/api/replicate/batch'), { cache: 'no-store' })
     if (res.ok) {
       const data = await res.json()
       const list: BatchSummary[] = data.batches || []
@@ -75,7 +76,7 @@ function LotesContent() {
   }, [selectedId])
 
   const loadDetail = useCallback(async (id: string) => {
-    const res = await fetch(`/api/replicate/batch/${id}`, { cache: 'no-store' })
+    const res = await fetch(apiUrl(`/api/replicate/batch/${id}`), { cache: 'no-store' })
     if (res.ok) {
       const data = await res.json()
       setDetail(data.batch || null)
@@ -109,7 +110,7 @@ function LotesContent() {
     if (!confirm('Deseja cancelar o processamento restante deste lote?')) return
     setActionLoading(true)
     try {
-      await fetch(`/api/replicate/batch/${id}`, { method: 'DELETE' })
+      await fetch(apiUrl(`/api/replicate/batch/${id}`), { method: 'DELETE' })
       await Promise.all([loadBatches(), loadDetail(id)])
     } finally {
       setActionLoading(false)
@@ -119,7 +120,7 @@ function LotesContent() {
   const handleRetryFailed = async (id: string) => {
     setActionLoading(true)
     try {
-      const res = await fetch(`/api/replicate/batch/${id}`, { method: 'POST' })
+      const res = await fetch(apiUrl(`/api/replicate/batch/${id}`), { method: 'POST' })
       if (res.ok) {
         await Promise.all([loadBatches(), loadDetail(id)])
       }

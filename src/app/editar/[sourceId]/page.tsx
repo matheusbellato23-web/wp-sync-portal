@@ -25,6 +25,7 @@ import {
   fromBrazilDateTimeLocal,
   toBrazilDateTimeLocal,
 } from '@/lib/date'
+import { apiUrl } from '@/lib/base-path'
 
 interface TargetCategory {
   id: number
@@ -108,7 +109,7 @@ export default function EditarReplicacaoPage() {
 
     let active = true
     setLoadingPage(true)
-    fetch(`/api/posts/${sourceId}`, { cache: 'no-store' })
+    fetch(apiUrl(`/api/posts/${sourceId}`), { cache: 'no-store' })
       .then(async (res) => {
         const data = await res.json()
         if (!res.ok) throw new Error(data.error || 'Erro ao carregar matéria.')
@@ -153,7 +154,7 @@ export default function EditarReplicacaoPage() {
     try {
       const fd = new FormData()
       fd.append('file', file)
-      const res = await fetch('/api/upload', { method: 'POST', body: fd })
+      const res = await fetch(apiUrl('/api/upload'), { method: 'POST', body: fd })
       const data = await res.json()
       if (res.ok && data.url) {
         setCoverImage(data.url)
@@ -193,7 +194,7 @@ export default function EditarReplicacaoPage() {
         .map((t) => t.trim())
         .filter(Boolean)
 
-      const res = await fetch('/api/replicate/single', {
+      const res = await fetch(apiUrl('/api/replicate/single'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
