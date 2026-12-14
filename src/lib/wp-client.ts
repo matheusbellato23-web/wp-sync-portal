@@ -347,7 +347,7 @@ export async function fetchTargetPostsIndex(
 
   const items: WpTargetPostIndexItem[] = []
   let page = 1
-  const maxPages = 6 // up to 600 posts
+  const maxPages = 15 // up to 1,500 posts for reliable duplicate detection on large backlogs
 
   while (page <= maxPages) {
     const qs = new URLSearchParams()
@@ -523,19 +523,28 @@ function sanitizeFilename(rawName: string, mime: string): string {
   return `${cleaned || 'imagem'}.${guessExtensionFromMime(mime)}`
 }
 
-function isAllowedRemoteUrl(rawUrl: string): boolean {
+export function isAllowedRemoteUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl)
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
-    const host = u.hostname.toLowerCase()
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
     if (
+      !host ||
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
       host === '::1' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.startsWith('127.') ||
       host.startsWith('169.254.') ||
       host.startsWith('10.') ||
-      host.startsWith('192.168.')
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:')
     ) {
       return false
     }

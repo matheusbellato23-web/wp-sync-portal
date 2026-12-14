@@ -150,7 +150,8 @@ async function rehostInlineHtmlImages(params: {
           originalSrc.startsWith('/api/uploads/') ||
           originalSrc.startsWith(apiUrl('/api/uploads/'))
         ) {
-          const filename = path.basename(originalSrc)
+          const cleanSrcPath = originalSrc.split('?')[0].split('#')[0]
+          const filename = path.basename(cleanSrcPath)
           const localPath = path.join(process.cwd(), 'public', 'uploads', filename)
           const buf = await fs.readFile(localPath)
           const ext = path.extname(filename).toLowerCase()
@@ -215,7 +216,8 @@ async function uploadCoverMedia(params: {
 
   try {
     if (url.startsWith('/api/uploads/') || url.startsWith(apiUrl('/api/uploads/'))) {
-      const filename = path.basename(url)
+      const cleanCoverPath = url.split('?')[0].split('#')[0]
+      const filename = path.basename(cleanCoverPath)
       const localPath = path.join(process.cwd(), 'public', 'uploads', filename)
       const buf = await fs.readFile(localPath)
       const ext = path.extname(filename).toLowerCase()

@@ -1,4 +1,5 @@
 const http = require('http')
+const crypto = require('crypto')
 const next = require('next')
 
 const dev = process.env.NODE_ENV !== 'production'
@@ -16,6 +17,13 @@ const BASE_PATH =
   rawBase && rawBase.trim() !== '/'
     ? `/${rawBase.trim().replace(/^\/+|\/+$/g, '')}`
     : ''
+
+// Process-scoped secret so server.js can reliably drive the 60s Auto-Sync ticker
+// even under custom-server production mode where instrumentation hooks may not fire.
+if (!process.env.__INTERNAL_CRON_TOKEN) {
+  process.env.__INTERNAL_CRON_TOKEN = crypto.randomBytes(24).toString('hex')
+}
+const INTERNAL_CRON_TOKEN = process.env.__INTERNAL_CRON_TOKEN
 
 const app = next({ dev, hostname, port })
 const handle = app.getRequestHandler()
@@ -35,6 +43,28 @@ function normalizeIncomingUrl(rawUrl) {
   return `${BASE_PATH}${url.startsWith('/') ? url : `/${url}`}`
 }
 
+function triggerInternalAutoSyncTick() {
+  const req = http.request(
+    {
+      hostname: '127.0.0.1',
+      port,
+      path: `${BASE_PATH}/api/cron/sync?tick=1`,
+      method: 'POST',
+      headers: {
+        'x-internal-cron': INTERNAL_CRON_TOKEN,
+      },
+      timeout: 25_000,
+    },
+    (res) => {
+      res.resume()
+    }
+  )
+  req.on('error', () => {
+    // Ignore transient startup/shutdown errors
+  })
+  req.end()
+}
+
 app
   .prepare()
   .then(() => {
@@ -43,13 +73,26 @@ app
       handle(req, res)
     })
 
+    let cronTimer = null
+
     server.listen(port, hostname, () => {
       console.log(
         `[server] Ready on http://${hostname}:${port} (basePath=${BASE_PATH || '/'}, stripPrefixCompatible=true)`
       )
+
+      // Only start HTTP fallback ticker if Next.js instrumentation didn't already register one
+      if (!globalThis.__autoSyncTimer) {
+        console.log('[AutoSync] Fallback server scheduler active (60s tick)')
+        const bootTimer = setTimeout(triggerInternalAutoSyncTick, 8_000)
+        if (typeof bootTimer.unref === 'function') bootTimer.unref()
+
+        cronTimer = setInterval(triggerInternalAutoSyncTick, 60_000)
+        if (typeof cronTimer.unref === 'function') cronTimer.unref()
+      }
     })
 
     const shutdown = () => {
+      if (cronTimer) clearInterval(cronTimer)
       server.close(() => process.exit(0))
       setTimeout(() => process.exit(0), 5000).unref()
     }

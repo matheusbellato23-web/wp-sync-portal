@@ -26,6 +26,7 @@ import {
   toBrazilDateTimeLocal,
 } from '@/lib/date'
 import { apiUrl } from '@/lib/base-path'
+import { buildWpAdminEditUrl, getWpStatusLabel } from '@/lib/wp-urls'
 
 interface TargetCategory {
   id: number
@@ -92,6 +93,7 @@ export default function EditarReplicacaoPage() {
   const [uploadingCover, setUploadingCover] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [hasEdited, setHasEdited] = useState(false)
   const [successResult, setSuccessResult] = useState<{
     targetPostId: number
     targetLink: string
@@ -99,6 +101,16 @@ export default function EditarReplicacaoPage() {
     rehostedImagesCount: number
     warnings: string[]
   } | null>(null)
+
+  useEffect(() => {
+    if (!hasEdited || successResult) return
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [hasEdited, successResult])
 
   useEffect(() => {
     if (!sourceId || Number.isNaN(sourceId)) {
@@ -184,6 +196,22 @@ export default function EditarReplicacaoPage() {
       return
     }
 
+    if (payload?.existingInTarget && !successResult) {
+      const ok = window.confirm(
+        `Esta matéria já existe no ${payload.defaults.targetName} (ID #${payload.existingInTarget.targetPostId}). Deseja realmente criar uma nova cópia como ${
+          targetStatus === 'draft' ? 'RASCUNHO' : 'PUBLICADA'
+        }?`
+      )
+      if (!ok) return
+    } else if (targetStatus === 'publish') {
+      const ok = window.confirm(
+        isFutureSchedule
+          ? `Confirmar AGENDAMENTO desta matéria no ${payload?.defaults.targetName || 'destino'}?`
+          : `Confirmar PUBLICAÇÃO IMEDIATA desta matéria no ${payload?.defaults.targetName || 'destino'}? (Se preferir revisar no WordPress antes, use "Salvar como Rascunho".)`
+      )
+      if (!ok) return
+    }
+
     setSubmitting(true)
     setError('')
     setSuccessResult(null)
@@ -219,6 +247,7 @@ export default function EditarReplicacaoPage() {
       }
 
       setSuccessResult(data.result)
+      setHasEdited(false)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (err: any) {
       setError(err?.message || 'Erro ao replicar matéria.')
@@ -341,19 +370,34 @@ export default function EditarReplicacaoPage() {
           <div className="flex items-center gap-2">
             <CheckCircle2 size={16} className="text-teal-600 shrink-0" />
             <span>
-              <strong>Aviso:</strong> esta matéria já foi detectada no {payload.defaults.targetName} (ID #{payload.existingInTarget.targetPostId}). Você ainda pode editar e publicar uma nova cópia se desejar.
+              <strong>Aviso:</strong> esta matéria já foi detectada no {payload.defaults.targetName} (ID #{payload.existingInTarget.targetPostId}). Você ainda pode editar e enviar uma nova cópia se desejar.
             </span>
           </div>
-          {payload.existingInTarget.targetLink && (
-            <a
-              href={payload.existingInTarget.targetLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline"
-            >
-              Ver matéria publicada <ExternalLink size={12} />
-            </a>
-          )}
+          <div className="flex items-center gap-3">
+            {buildWpAdminEditUrl(payload.defaults.targetUrl, payload.existingInTarget.targetPostId) && (
+              <a
+                href={buildWpAdminEditUrl(
+                  payload.defaults.targetUrl,
+                  payload.existingInTarget.targetPostId
+                )!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-bold text-blue-800 hover:underline"
+              >
+                <FileEdit size={12} /> Editar no WP-Admin
+              </a>
+            )}
+            {payload.existingInTarget.targetLink && (
+              <a
+                href={payload.existingInTarget.targetLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline"
+              >
+                Ver matéria <ExternalLink size={12} />
+              </a>
+            )}
+          </div>
         </div>
       )}
 
@@ -370,10 +414,24 @@ export default function EditarReplicacaoPage() {
             <div className="flex items-center gap-2 font-bold text-sm text-emerald-800">
               <CheckCircle2 size={18} />
               <span>
-                Matéria replicada com sucesso no {payload.defaults.targetName}! (ID #{successResult.targetPostId} · Status: {successResult.targetStatus})
+                Matéria replicada com sucesso no {payload.defaults.targetName}! (ID #{successResult.targetPostId} · Status: {getWpStatusLabel(successResult.targetStatus)})
               </span>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {buildWpAdminEditUrl(payload.defaults.targetUrl, successResult.targetPostId) && (
+                <a
+                  href={buildWpAdminEditUrl(
+                    payload.defaults.targetUrl,
+                    successResult.targetPostId
+                  )!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white font-bold hover:bg-primary-dark"
+                >
+                  <FileEdit size={12} />
+                  <span>Abrir no WP-Admin</span>
+                </a>
+              )}
               {successResult.targetLink && (
                 <a
                   href={successResult.targetLink}
@@ -416,21 +474,39 @@ export default function EditarReplicacaoPage() {
               <input
                 type="text"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  setTitle(e.target.value)
+                  setHasEdited(true)
+                }}
                 className="w-full text-base sm:text-lg font-source-serif font-bold px-3 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-archivo font-bold uppercase tracking-wider text-slate-500 mb-1">
-                Slug (URL amigável no destino)
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-archivo font-bold uppercase tracking-wider text-slate-500">
+                  Slug (URL amigável no destino)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlug(slugify(title))
+                    setHasEdited(true)
+                  }}
+                  className="text-[11px] font-bold text-primary hover:underline"
+                >
+                  Gerar do título
+                </button>
+              </div>
               <div className="flex items-center text-xs text-slate-400 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 min-w-0">
                 <span className="hidden sm:inline shrink-0">{targetHostDisplay}/</span>
                 <input
                   type="text"
                   value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
+                  onChange={(e) => {
+                    setSlug(e.target.value)
+                    setHasEdited(true)
+                  }}
                   className="flex-1 min-w-0 w-full bg-transparent text-slate-800 font-mono focus:outline-none sm:ml-1 text-xs"
                 />
               </div>
@@ -443,7 +519,10 @@ export default function EditarReplicacaoPage() {
               <textarea
                 rows={2}
                 value={excerpt}
-                onChange={(e) => setExcerpt(e.target.value)}
+                onChange={(e) => {
+                  setExcerpt(e.target.value)
+                  setHasEdited(true)
+                }}
                 className="w-full text-sm px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:border-primary resize-y"
               />
             </div>
@@ -483,7 +562,13 @@ export default function EditarReplicacaoPage() {
             </div>
 
             {activeTab === 'edit' ? (
-              <RichTextEditor value={content} onChange={setContent} />
+              <RichTextEditor
+                value={content}
+                onChange={(html) => {
+                  setContent(html)
+                  setHasEdited(true)
+                }}
+              />
             ) : (
               <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-lg min-h-[360px]">
                 <h2 className="font-source-serif font-bold text-xl sm:text-2xl text-editorial-black mb-3">

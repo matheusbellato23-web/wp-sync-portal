@@ -7,17 +7,24 @@ import {
   CheckCircle2,
   Clock,
   AlertTriangle,
+  AlertCircle,
   Zap,
   Layers,
   ExternalLink,
   RefreshCw,
   ArrowRight,
   Settings,
-  Play,
-  Loader2,
+  FileEdit,
 } from 'lucide-react'
 import { formatBrDateTime } from '@/lib/date'
 import { apiUrl } from '@/lib/base-path'
+import {
+  buildWpAdminEditUrl,
+  formatDateOnlyBr,
+  getBatchStatusMeta,
+  getSyncModeLabel,
+  getWpStatusLabel,
+} from '@/lib/wp-urls'
 
 interface DashboardData {
   config: {
@@ -71,17 +78,20 @@ interface DashboardData {
 export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [runningAuto, setRunningAuto] = useState(false)
-  const [autoMsg, setAutoMsg] = useState('')
+  const [loadError, setLoadError] = useState('')
 
   const loadDashboard = async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const res = await fetch(apiUrl('/api/dashboard'), { cache: 'no-store' })
-      if (res.ok) {
-        const json = await res.json()
-        setData(json)
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json.error || 'Não foi possível carregar os indicadores.')
       }
+      setData(json)
+    } catch (err: any) {
+      setLoadError(err?.message || 'Erro de conexão ao carregar a Visão Geral.')
     } finally {
       setLoading(false)
     }
@@ -90,30 +100,6 @@ export default function DashboardPage() {
   useEffect(() => {
     loadDashboard()
   }, [])
-
-  const handleRunAutoNow = async () => {
-    setRunningAuto(true)
-    setAutoMsg('')
-    try {
-      const res = await fetch(apiUrl('/api/auto-sync/run'), { method: 'POST' })
-      const json = await res.json()
-      if (res.ok && json.summary) {
-        const s = json.summary
-        setAutoMsg(
-          s.ran
-            ? `Verificação concluída: ${s.replicated} replicada(s), ${s.skipped} já existente(s), ${s.failed} erro(s).`
-            : s.reason || 'Não executado.'
-        )
-        loadDashboard()
-      } else {
-        setAutoMsg(json.error || 'Erro ao executar Auto-Sync.')
-      }
-    } catch {
-      setAutoMsg('Erro de rede ao executar Auto-Sync.')
-    } finally {
-      setRunningAuto(false)
-    }
-  }
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -133,7 +119,7 @@ export default function DashboardPage() {
             type="button"
             onClick={loadDashboard}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             <span>Atualizar</span>
@@ -149,6 +135,22 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {loadError && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadDashboard}
+            className="px-3 py-1.5 rounded-lg bg-rose-700 text-white font-bold hover:bg-rose-800"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      )}
+
       {/* Warning banner if target credentials not set */}
       {data && !data.config.hasCredentials && (
         <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -159,7 +161,7 @@ export default function DashboardPage() {
                 Falta conectar a Senha de Aplicativo do WordPress destino ({data.config.targetName})
               </p>
               <p className="mt-0.5 text-amber-800">
-                Você já consegue varrer e visualizar todas as matérias da origem, mas para publicar no destino precisa informar o usuário e a <strong>Application Password</strong> em Configurações.
+                Você já consegue varrer e visualizar todas as matérias da origem, mas para enviar ao destino precisa informar o usuário e a <strong>Application Password</strong> em Configurações.
               </p>
             </div>
           </div>
@@ -170,12 +172,6 @@ export default function DashboardPage() {
             <Settings size={14} />
             <span>Configurar Agora</span>
           </Link>
-        </div>
-      )}
-
-      {autoMsg && (
-        <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 font-medium">
-          {autoMsg}
         </div>
       )}
 
@@ -192,7 +188,8 @@ export default function DashboardPage() {
             {loading && !data ? '…' : data?.stats.novSourceTotal ?? 0}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            Matérias da autora no BRN ({data?.novRange.startDate} até {data?.novRange.endDate})
+            Matérias no BRN ({formatDateOnlyBr(data?.novRange.startDate)} até{' '}
+            {formatDateOnlyBr(data?.novRange.endDate)})
           </p>
         </div>
 
@@ -207,7 +204,7 @@ export default function DashboardPage() {
             {loading && !data ? '…' : data?.stats.novTargetTotal ?? 0}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            Publicadas no {data?.config.targetName || 'destino'} desde novembro
+            Matérias no {data?.config.targetName || 'destino'} desde novembro
           </p>
         </div>
 
@@ -294,6 +291,7 @@ export default function DashboardPage() {
               data.recentBatches.map((b) => {
                 const pct =
                   b.totalItems > 0 ? Math.round((b.processedItems / b.totalItems) * 100) : 0
+                const st = getBatchStatusMeta(b.status)
                 return (
                   <Link
                     key={b.id}
@@ -303,17 +301,9 @@ export default function DashboardPage() {
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-bold text-slate-800 truncate">{b.name}</p>
                       <span
-                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${
-                          b.status === 'COMPLETED'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : b.status === 'RUNNING' || b.status === 'QUEUED'
-                            ? 'bg-blue-100 text-blue-700'
-                            : b.status === 'CANCELLED'
-                            ? 'bg-slate-200 text-slate-700'
-                            : 'bg-rose-100 text-rose-700'
-                        }`}
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${st.badgeClass}`}
                       >
-                        {b.status}
+                        {st.label}
                       </span>
                     </div>
                     <div className="mt-2 w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
@@ -355,42 +345,56 @@ export default function DashboardPage() {
                 Nenhuma matéria replicada pelo portal ainda.
               </div>
             ) : (
-              data.recentSynced.map((item) => (
-                <div
-                  key={item.id}
-                  className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold text-slate-800 truncate">{item.sourceTitle}</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      {formatBrDateTime(item.updatedAt)} · Modo: {item.mode} ·{' '}
-                      {item.rehostedImagesCount} img(s)
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                        item.status === 'SYNCED'
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : 'bg-rose-100 text-rose-700'
-                      }`}
-                    >
-                      {item.status === 'SYNCED' ? 'OK' : 'ERRO'}
-                    </span>
-                    {item.targetLink && (
-                      <a
-                        href={item.targetLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-1.5 rounded text-slate-400 hover:text-primary hover:bg-slate-100"
-                        title="Abrir no WordPress destino"
+              data.recentSynced.map((item) => {
+                const wpEditUrl = buildWpAdminEditUrl(data.config.targetUrl, item.targetPostId)
+                return (
+                  <div
+                    key={item.id}
+                    className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-800 truncate">{item.sourceTitle}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {formatBrDateTime(item.updatedAt)} · {getWpStatusLabel(item.targetStatus)} ·{' '}
+                        {getSyncModeLabel(item.mode)} · {item.rehostedImagesCount} img(s)
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                          item.status === 'SYNCED'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
                       >
-                        <ExternalLink size={13} />
-                      </a>
-                    )}
+                        {item.status === 'SYNCED' ? 'OK' : 'ERRO'}
+                      </span>
+                      {wpEditUrl && (
+                        <a
+                          href={wpEditUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1.5 rounded text-primary hover:bg-blue-50"
+                          title="Editar no WP-Admin do destino"
+                        >
+                          <FileEdit size={13} />
+                        </a>
+                      )}
+                      {item.targetLink && (
+                        <a
+                          href={item.targetLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1.5 rounded text-slate-400 hover:text-primary hover:bg-slate-100"
+                          title="Abrir link no destino"
+                        >
+                          <ExternalLink size={13} />
+                        </a>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </div>

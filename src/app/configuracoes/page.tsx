@@ -12,8 +12,12 @@ import {
   FolderTree,
   Lock,
   ShieldCheck,
+  Eye,
+  EyeOff,
+  Compass,
 } from 'lucide-react'
 import { apiUrl } from '@/lib/base-path'
+import { dispatchStartOnboardingTour } from '@/components/OnboardingTour'
 
 interface WpUser {
   id: number
@@ -59,7 +63,22 @@ export default function ConfiguracoesPage() {
   const [profileName, setProfileName] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [showAppPass, setShowAppPass] = useState(false)
+  const [showCurrentPass, setShowCurrentPass] = useState(false)
+  const [showNewPass, setShowNewPass] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
+  const [resettingTour, setResettingTour] = useState(false)
+
+  const reloadMetadata = () => {
+    fetch(apiUrl('/api/wp/metadata'), { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((metaData) => {
+        if (Array.isArray(metaData.sourceUsers)) setSourceUsers(metaData.sourceUsers)
+        if (Array.isArray(metaData.sourceCategories)) setSourceCategories(metaData.sourceCategories)
+        if (Array.isArray(metaData.targetCategories)) setTargetCategories(metaData.targetCategories)
+      })
+      .catch(() => {})
+  }
 
   useEffect(() => {
     Promise.all([
@@ -117,6 +136,7 @@ export default function ConfiguracoesPage() {
       setHasTargetAppPassword(Boolean(data.config?.hasTargetAppPassword))
       setTargetAppPassword('')
       setFeedback({ type: 'success', msg: 'Configurações salvas com sucesso!' })
+      reloadMetadata()
       window.dispatchEvent(new Event('wpsync-config-updated'))
     } catch (err: any) {
       setFeedback({ type: 'error', msg: err?.message || 'Erro ao salvar.' })
@@ -153,8 +173,18 @@ export default function ConfiguracoesPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
-    setSavingProfile(true)
     setFeedback(null)
+
+    if (newPassword && !currentPassword) {
+      setFeedback({ type: 'error', msg: 'Informe a senha atual para definir uma nova senha.' })
+      return
+    }
+    if (newPassword && newPassword.length < 6) {
+      setFeedback({ type: 'error', msg: 'A nova senha deve ter no mínimo 6 caracteres.' })
+      return
+    }
+
+    setSavingProfile(true)
     try {
       const res = await fetch(apiUrl('/api/auth/me'), {
         method: 'PUT',
@@ -174,6 +204,31 @@ export default function ConfiguracoesPage() {
       setFeedback({ type: 'error', msg: err?.message || 'Erro ao atualizar perfil.' })
     } finally {
       setSavingProfile(false)
+    }
+  }
+
+  const handleResetTour = async () => {
+    setResettingTour(true)
+    setFeedback(null)
+    try {
+      const res = await fetch(apiUrl('/api/auth/me'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ onboardingDismissed: false }),
+      })
+      if (!res.ok) throw new Error('Erro ao reativar tutorial.')
+      try {
+        sessionStorage.removeItem('wpsync_tour_skipped_session')
+      } catch {}
+      setFeedback({
+        type: 'success',
+        msg: 'Tour de primeiro acesso reativado! Ele voltará a aparecer ao entrar, ou clique em "Abrir agora".',
+      })
+      window.dispatchEvent(new Event('wpsync-config-updated'))
+    } catch (err: any) {
+      setFeedback({ type: 'error', msg: err?.message || 'Erro ao reativar tutorial.' })
+    } finally {
+      setResettingTour(false)
     }
   }
 
@@ -362,17 +417,27 @@ export default function ConfiguracoesPage() {
                     </span>
                   )}
                 </div>
-                <input
-                  type="password"
-                  value={targetAppPassword}
-                  onChange={(e) => setTargetAppPassword(e.target.value)}
-                  placeholder={
-                    hasTargetAppPassword
-                      ? '•••••••• (deixe em branco para manter a atual)'
-                      : 'Cole a Application Password gerada no WP-Admin'
-                  }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                />
+                <div className="relative">
+                  <input
+                    type={showAppPass ? 'text' : 'password'}
+                    value={targetAppPassword}
+                    onChange={(e) => setTargetAppPassword(e.target.value)}
+                    placeholder={
+                      hasTargetAppPassword
+                        ? '•••••••• (deixe em branco para manter a atual)'
+                        : 'Cole a Application Password gerada no WP-Admin'
+                    }
+                    className="w-full rounded-lg border border-slate-300 pl-3 pr-9 py-2 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAppPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    aria-label={showAppPass ? 'Ocultar senha' : 'Mostrar senha'}
+                  >
+                    {showAppPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -572,26 +637,65 @@ export default function ConfiguracoesPage() {
             <label className="block font-bold uppercase text-slate-600 mb-1">
               Senha atual (para trocar)
             </label>
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2"
-            />
+            <div className="relative">
+              <input
+                type={showCurrentPass ? 'text' : 'password'}
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 pl-3 pr-9 py-2"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrentPass((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                aria-label={showCurrentPass ? 'Ocultar senha atual' : 'Mostrar senha atual'}
+              >
+                {showCurrentPass ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
+            </div>
           </div>
           <div>
             <label className="block font-bold uppercase text-slate-600 mb-1">Nova senha</label>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Mínimo 6 caracteres"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2"
-            />
+            <div className="relative">
+              <input
+                type={showNewPass ? 'text' : 'password'}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                className="w-full rounded-lg border border-slate-300 pl-3 pr-9 py-2"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPass((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                aria-label={showNewPass ? 'Ocultar nova senha' : 'Mostrar nova senha'}
+              >
+                {showNewPass ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => dispatchStartOnboardingTour()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-primary text-xs font-bold"
+            >
+              <Compass size={13} />
+              <span>Abrir Tutorial Agora</span>
+            </button>
+            <button
+              type="button"
+              disabled={resettingTour}
+              onClick={handleResetTour}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50"
+            >
+              <span>Reativar no próximo acesso</span>
+            </button>
+          </div>
+
           <button
             type="submit"
             disabled={savingProfile}

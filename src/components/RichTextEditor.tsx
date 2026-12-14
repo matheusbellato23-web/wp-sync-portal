@@ -437,6 +437,7 @@ export default function RichTextEditor({
   const [imageWidthInput, setImageWidthInput] = useState<string>('100%')
   const [uploadingImage, setUploadingImage] = useState(false)
   const [pastingMedia, setPastingMedia] = useState(false)
+  const [uploadError, setUploadError] = useState('')
   const [showVideoBox, setShowVideoBox] = useState(false)
   const [videoUrlInput, setVideoUrlInput] = useState('')
   const [showColorMenu, setShowColorMenu] = useState<'text' | 'bg' | null>(null)
@@ -508,6 +509,8 @@ export default function RichTextEditor({
                 const url = await uploadImageToServer(file)
                 if (url) {
                   editorRef.current?.chain().focus().setImage({ src: url, alt: 'Foto da matéria' }).run()
+                } else {
+                  setUploadError('Falha ao enviar uma das imagens coladas (use JPG, PNG, WebP ou GIF até 12 MB).')
                 }
               }
             } finally {
@@ -557,6 +560,8 @@ export default function RichTextEditor({
                 const chain = editorRef.current?.chain().focus()
                 if (coords) chain?.setTextSelection(coords.pos)
                 chain?.setImage({ src: url, alt: 'Foto da matéria' }).run()
+              } else {
+                setUploadError('Falha ao enviar imagem arrastada (use JPG, PNG, WebP ou GIF até 12 MB).')
               }
             }
           } finally {
@@ -686,6 +691,7 @@ export default function RichTextEditor({
   const handleImageFileUpload = async (file: File | undefined) => {
     if (!file) return
     setUploadingImage(true)
+    setUploadError('')
     try {
       const url = await uploadImageToServer(file)
       if (url) {
@@ -694,7 +700,7 @@ export default function RichTextEditor({
         setImageUrlInput('')
         setImageAltInput('')
       } else {
-        alert('Erro ao enviar imagem.')
+        setUploadError('Não foi possível enviar a imagem. Verifique se é JPG, PNG, WebP ou GIF (máx. 12 MB).')
       }
     } finally {
       setUploadingImage(false)
@@ -1377,6 +1383,20 @@ export default function RichTextEditor({
         <div className="flex items-center gap-2 bg-blue-50 border-b border-blue-200 px-4 py-2 text-xs font-semibold text-primary">
           <Loader2 size={14} className="animate-spin" />
           <span>Processando imagem colada...</span>
+        </div>
+      )}
+
+      {uploadError && (
+        <div className="flex items-center justify-between gap-2 bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs font-semibold text-rose-700">
+          <span>{uploadError}</span>
+          <button
+            type="button"
+            onClick={() => setUploadError('')}
+            className="p-0.5 text-rose-500 hover:text-rose-800"
+            aria-label="Fechar aviso"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 

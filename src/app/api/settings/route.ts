@@ -8,7 +8,7 @@ import {
   parseCategoryMapping,
 } from '@/lib/config'
 import { fromBrazilDateTimeLocal } from '@/lib/date'
-import { invalidateTargetIndexCache } from '@/lib/wp-client'
+import { invalidateTargetIndexCache, isAllowedRemoteUrl } from '@/lib/wp-client'
 
 const DURATION_HOURS: Record<string, number> = {
   '24h': 24,
@@ -67,7 +67,14 @@ export async function PUT(request: Request) {
       updateData.portalName = body.portalName.trim().slice(0, 80)
     }
     if (typeof body.sourceUrl === 'string' && body.sourceUrl.trim()) {
-      updateData.sourceUrl = normalizeBaseUrl(body.sourceUrl)
+      const normalized = normalizeBaseUrl(body.sourceUrl)
+      if (!isAllowedRemoteUrl(normalized)) {
+        return NextResponse.json(
+          { error: 'URL do WordPress origem inválida. Informe um endereço público http:// ou https://.' },
+          { status: 400 }
+        )
+      }
+      updateData.sourceUrl = normalized
     }
     if (typeof body.sourceName === 'string' && body.sourceName.trim()) {
       updateData.sourceName = body.sourceName.trim().slice(0, 80)
@@ -77,7 +84,14 @@ export async function PUT(request: Request) {
       updateData.sourceDefaultAuthorId = parsed && !Number.isNaN(parsed) ? parsed : null
     }
     if (typeof body.targetUrl === 'string' && body.targetUrl.trim()) {
-      updateData.targetUrl = normalizeBaseUrl(body.targetUrl)
+      const normalized = normalizeBaseUrl(body.targetUrl)
+      if (!isAllowedRemoteUrl(normalized)) {
+        return NextResponse.json(
+          { error: 'URL do WordPress destino inválida. Informe um endereço público http:// ou https://.' },
+          { status: 400 }
+        )
+      }
+      updateData.targetUrl = normalized
     }
     if (typeof body.targetName === 'string' && body.targetName.trim()) {
       updateData.targetName = body.targetName.trim().slice(0, 80)

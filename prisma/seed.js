@@ -64,6 +64,31 @@ async function main() {
       data: { defaultStatus: 'draft' },
     })
   }
+
+  // Recover any batches interrupted by a container restart or redeploy
+  const staleBatches = await prisma.syncBatch.findMany({
+    where: { status: { in: ['RUNNING', 'QUEUED'] } },
+    select: { id: true, name: true },
+  })
+  if (staleBatches.length > 0) {
+    const staleIds = staleBatches.map((b) => b.id)
+    await prisma.syncBatchItem.updateMany({
+      where: { batchId: { in: staleIds }, status: 'PROCESSING' },
+      data: { status: 'PENDING', errorMessage: null },
+    })
+    await prisma.syncBatch.updateMany({
+      where: { id: { in: staleIds } },
+      data: { status: 'PAUSED' },
+    })
+    await prisma.syncLog.create({
+      data: {
+        type: 'BATCH',
+        level: 'WARN',
+        message: `${staleBatches.length} lote(s) interrompido(s) por reinicialização do servidor foram pausados com segurança e podem ser retomados em Lotes & Fila.`,
+      },
+    })
+    console.log(`[seed] Recovered ${staleBatches.length} interrupted batch(es) -> PAUSED`)
+  }
 }
 
 main()

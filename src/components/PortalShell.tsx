@@ -111,10 +111,15 @@ export default function PortalShell({ children }: { children: React.ReactNode })
 
     loadSession()
     const onConfigUpdated = () => loadSession()
+    const onTourDismissed = () => {
+      setUser((prev) => (prev ? { ...prev, onboardingDismissed: true } : prev))
+    }
     window.addEventListener('wpsync-config-updated', onConfigUpdated)
+    window.addEventListener('wpsync-tour-dismissed', onTourDismissed)
     return () => {
       active = false
       window.removeEventListener('wpsync-config-updated', onConfigUpdated)
+      window.removeEventListener('wpsync-tour-dismissed', onTourDismissed)
     }
   }, [isLoginPage, router])
 
@@ -141,7 +146,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
     return <>{children}</>
   }
 
-  if (checkingAuth && !user) {
+  if (checkingAuth || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-500 text-sm gap-2">
         <RefreshCw size={16} className="animate-spin text-primary" />
@@ -161,6 +166,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
         <div className="flex items-center gap-2">
           <button
             type="button"
+            data-tour="tour-reopen-mobile"
             onClick={() => dispatchStartOnboardingTour()}
             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-300"
             title="Ver tutorial passo a passo"
@@ -187,6 +193,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
           )}
           <button
             type="button"
+            data-tour="mobile-menu-btn"
             onClick={() => setMobileOpen((v) => !v)}
             aria-label={mobileOpen ? 'Fechar menu' : 'Abrir menu'}
             className="p-2 -mr-1 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800"
@@ -443,6 +450,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
 
       <OnboardingTour
         userName={user?.name}
+        userEmail={user?.email}
         initialDismissed={Boolean(user?.onboardingDismissed)}
         ready={!checkingAuth && Boolean(user)}
       />

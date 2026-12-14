@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCurrentAdmin } from '@/lib/auth'
 import { getSyncConfig, normalizeBaseUrl } from '@/lib/config'
-import { fetchWpSiteInfo, testTargetConnection } from '@/lib/wp-client'
+import { fetchWpSiteInfo, isAllowedRemoteUrl, testTargetConnection } from '@/lib/wp-client'
 
 export async function POST(request: Request) {
   const admin = await getCurrentAdmin()
@@ -23,21 +23,33 @@ export async function POST(request: Request) {
         : config.targetAppPassword
 
     let sourceResult: any
-    try {
-      const info = await fetchWpSiteInfo(sourceUrl)
-      sourceResult = { ok: info.hasWpV2, ...info }
-    } catch (err: any) {
-      sourceResult = { ok: false, error: err?.message || 'Não foi possível conectar na origem.' }
+    if (!isAllowedRemoteUrl(sourceUrl)) {
+      sourceResult = { ok: false, error: 'URL de origem inválida ou não permitida.' }
+    } else {
+      try {
+        const info = await fetchWpSiteInfo(sourceUrl)
+        sourceResult = { ok: info.hasWpV2, ...info }
+      } catch (err: any) {
+        sourceResult = { ok: false, error: err?.message || 'Não foi possível conectar na origem.' }
+      }
     }
 
     let targetResult: any
-    try {
-      targetResult = await testTargetConnection(targetUrl, targetUsername, targetAppPassword)
-    } catch (err: any) {
+    if (!isAllowedRemoteUrl(targetUrl)) {
       targetResult = {
         ok: false,
         authenticated: false,
-        error: err?.message || 'Não foi possível conectar no destino.',
+        error: 'URL de destino inválida ou não permitida.',
+      }
+    } else {
+      try {
+        targetResult = await testTargetConnection(targetUrl, targetUsername, targetAppPassword)
+      } catch (err: any) {
+        targetResult = {
+          ok: false,
+          authenticated: false,
+          error: err?.message || 'Não foi possível conectar no destino.',
+        }
       }
     }
 

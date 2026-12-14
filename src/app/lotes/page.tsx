@@ -13,11 +13,14 @@ import {
   ExternalLink,
   StopCircle,
   RotateCcw,
+  Play,
   Loader2,
   Radar,
+  FileEdit,
 } from 'lucide-react'
 import { formatBrDateTime } from '@/lib/date'
 import { apiUrl } from '@/lib/base-path'
+import { buildWpAdminEditUrl, getBatchStatusMeta, getWpStatusLabel } from '@/lib/wp-urls'
 
 interface BatchSummary {
   id: string
@@ -52,6 +55,8 @@ interface BatchDetail extends BatchSummary {
   items: BatchItem[]
 }
 
+type ItemFilter = 'ALL' | 'SUCCESS' | 'SKIPPED' | 'FAILED' | 'PENDING'
+
 function LotesContent() {
   const searchParams = useSearchParams()
   const initialId = searchParams.get('id')
@@ -59,20 +64,26 @@ function LotesContent() {
   const [batches, setBatches] = useState<BatchSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(initialId)
   const [detail, setDetail] = useState<BatchDetail | null>(null)
+  const [targetUrl, setTargetUrl] = useState<string>('')
+  const [itemFilter, setItemFilter] = useState<ItemFilter>('ALL')
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState(false)
+  const [actionError, setActionError] = useState('')
 
   const loadBatches = useCallback(async () => {
-    const res = await fetch(apiUrl('/api/replicate/batch'), { cache: 'no-store' })
-    if (res.ok) {
-      const data = await res.json()
-      const list: BatchSummary[] = data.batches || []
-      setBatches(list)
-      if (!selectedId && list.length > 0) {
-        setSelectedId(list[0].id)
+    try {
+      const res = await fetch(apiUrl('/api/replicate/batch'), { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        const list: BatchSummary[] = data.batches || []
+        setBatches(list)
+        if (!selectedId && list.length > 0) {
+          setSelectedId(list[0].id)
+        }
       }
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }, [selectedId])
 
   const loadDetail = useCallback(async (id: string) => {
@@ -80,6 +91,7 @@ function LotesContent() {
     if (res.ok) {
       const data = await res.json()
       setDetail(data.batch || null)
+      if (data.targetUrl) setTargetUrl(data.targetUrl)
     }
   }, [])
 
@@ -88,7 +100,11 @@ function LotesContent() {
   }, [loadBatches])
 
   useEffect(() => {
-    if (selectedId) loadDetail(selectedId)
+    if (selectedId) {
+      setItemFilter('ALL')
+      setActionError('')
+      loadDetail(selectedId)
+    }
   }, [selectedId, loadDetail])
 
   // Auto-poll every 2.5s while any batch or selected batch is RUNNING / QUEUED
@@ -107,23 +123,39 @@ function LotesContent() {
   }, [detail?.status, batches, selectedId, loadBatches, loadDetail])
 
   const handleCancel = async (id: string) => {
-    if (!confirm('Deseja cancelar o processamento restante deste lote?')) return
+    if (!window.confirm('Deseja cancelar o processamento restante deste lote?')) return
     setActionLoading(true)
+    setActionError('')
     try {
-      await fetch(apiUrl(`/api/replicate/batch/${id}`), { method: 'DELETE' })
+      const res = await fetch(apiUrl(`/api/replicate/batch/${id}`), { method: 'DELETE' })
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        throw new Error(d.error || 'Erro ao cancelar lote.')
+      }
       await Promise.all([loadBatches(), loadDetail(id)])
+    } catch (err: any) {
+      setActionError(err?.message || 'Erro ao cancelar lote.')
     } finally {
       setActionLoading(false)
     }
   }
 
-  const handleRetryFailed = async (id: string) => {
+  const handleBatchAction = async (id: string, action: 'retry_failed' | 'resume') => {
     setActionLoading(true)
+    setActionError('')
     try {
-      const res = await fetch(apiUrl(`/api/replicate/batch/${id}`), { method: 'POST' })
-      if (res.ok) {
-        await Promise.all([loadBatches(), loadDetail(id)])
+      const res = await fetch(apiUrl(`/api/replicate/batch/${id}`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(d.error || 'Não foi possível reiniciar o lote.')
       }
+      await Promise.all([loadBatches(), loadDetail(id)])
+    } catch (err: any) {
+      setActionError(err?.message || 'Erro ao retomar/reenviar lote.')
     } finally {
       setActionLoading(false)
     }
@@ -133,6 +165,20 @@ function LotesContent() {
     detail && detail.totalItems > 0
       ? Math.round((detail.processedItems / detail.totalItems) * 100)
       : 0
+
+  const pendingItemsCount = detail
+    ? detail.items.filter((i) => i.status === 'PENDING' || i.status === 'PROCESSING').length
+    : 0
+
+  const filteredItems = detail
+    ? detail.items.filter((it) => {
+        if (itemFilter === 'ALL') return true
+        if (itemFilter === 'PENDING') {
+          return it.status === 'PENDING' || it.status === 'PROCESSING'
+        }
+        return it.status === itemFilter
+      })
+    : []
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">
@@ -170,6 +216,13 @@ function LotesContent() {
         </div>
       </div>
 
+      {actionError && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
+          <AlertCircle size={16} className="shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
       {loading ? (
         <div className="p-12 text-center text-slate-500 text-sm flex flex-col items-center gap-2">
           <Loader2 size={24} className="animate-spin text-primary" />
@@ -203,6 +256,7 @@ function LotesContent() {
                 const active = selectedId === b.id
                 const bPct =
                   b.totalItems > 0 ? Math.round((b.processedItems / b.totalItems) * 100) : 0
+                const st = getBatchStatusMeta(b.status)
                 return (
                   <button
                     key={b.id}
@@ -215,17 +269,9 @@ function LotesContent() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-800 truncate">{b.name}</span>
                       <span
-                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${
-                          b.status === 'COMPLETED'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : b.status === 'RUNNING' || b.status === 'QUEUED'
-                            ? 'bg-blue-100 text-blue-700'
-                            : b.status === 'CANCELLED'
-                            ? 'bg-slate-200 text-slate-700'
-                            : 'bg-rose-100 text-rose-700'
-                        }`}
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${st.badgeClass}`}
                       >
-                        {b.status}
+                        {st.label}
                       </span>
                     </div>
                     <div className="mt-2 w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
@@ -257,36 +303,57 @@ function LotesContent() {
                 <div className="p-5 border-b border-slate-200 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <h2 className="font-archivo-black text-lg text-editorial-black">
-                        {detail.name}
-                      </h2>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-archivo-black text-lg text-editorial-black">
+                          {detail.name}
+                        </h2>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            getBatchStatusMeta(detail.status).badgeClass
+                          }`}
+                        >
+                          {getBatchStatusMeta(detail.status).label}
+                        </span>
+                      </div>
                       <p className="text-xs text-slate-500 mt-0.5">
                         Criado em {formatBrDateTime(detail.createdAt)} · Status destino:{' '}
-                        <strong>{detail.targetStatus}</strong> · Imagens inline:{' '}
+                        <strong>{getWpStatusLabel(detail.targetStatus)}</strong> · Imagens inline:{' '}
                         <strong>{detail.rehostInlineImages ? 'Re-hospedar' : 'Apenas capa'}</strong>
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {(detail.status === 'RUNNING' || detail.status === 'QUEUED') && (
                         <button
                           type="button"
                           disabled={actionLoading}
                           onClick={() => handleCancel(detail.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100 disabled:opacity-50"
                         >
                           <StopCircle size={14} />
                           <span>Cancelar</span>
                         </button>
                       )}
+                      {(detail.status === 'PAUSED' || detail.status === 'CANCELLED') &&
+                        pendingItemsCount > 0 && (
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleBatchAction(detail.id, 'resume')}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary-dark disabled:opacity-50"
+                          >
+                            <Play size={14} />
+                            <span>Retomar {pendingItemsCount} pendente(s)</span>
+                          </button>
+                        )}
                       {detail.failedItems > 0 &&
                         detail.status !== 'RUNNING' &&
                         detail.status !== 'QUEUED' && (
                           <button
                             type="button"
                             disabled={actionLoading}
-                            onClick={() => handleRetryFailed(detail.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+                            onClick={() => handleBatchAction(detail.id, 'retry_failed')}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 disabled:opacity-50"
                           >
                             <RotateCcw size={14} />
                             <span>Reenviar {detail.failedItems} erro(s)</span>
@@ -334,57 +401,110 @@ function LotesContent() {
                       <p className="text-[10px] font-bold uppercase text-rose-700">Erros</p>
                     </div>
                   </div>
+
+                  {/* Item Status Filter Pills */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {(
+                      [
+                        { id: 'ALL', label: `Todos (${detail.items.length})` },
+                        { id: 'SUCCESS', label: `Replicadas (${detail.successItems})` },
+                        { id: 'SKIPPED', label: `Ignoradas (${detail.skippedItems})` },
+                        { id: 'FAILED', label: `Erros (${detail.failedItems})` },
+                        { id: 'PENDING', label: `Pendentes (${pendingItemsCount})` },
+                      ] as Array<{ id: ItemFilter; label: string }>
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setItemFilter(f.id)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                          itemFilter === f.id
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Items List */}
                 <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
-                  {detail.items.map((it) => (
-                    <div
-                      key={it.id}
-                      className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        {it.status === 'SUCCESS' ? (
-                          <CheckCircle2 size={15} className="text-emerald-600 shrink-0 mt-0.5" />
-                        ) : it.status === 'PROCESSING' ? (
-                          <Loader2 size={15} className="text-primary animate-spin shrink-0 mt-0.5" />
-                        ) : it.status === 'SKIPPED' ? (
-                          <SkipForward size={15} className="text-slate-400 shrink-0 mt-0.5" />
-                        ) : it.status === 'FAILED' ? (
-                          <AlertCircle size={15} className="text-rose-600 shrink-0 mt-0.5" />
-                        ) : (
-                          <Clock size={15} className="text-amber-500 shrink-0 mt-0.5" />
-                        )}
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-800 truncate">
-                            #{it.sourcePostId} — {it.sourceTitle || 'Carregando título...'}
-                          </p>
-                          {it.errorMessage && (
-                            <p
-                              className={`text-[11px] mt-0.5 ${
-                                it.status === 'FAILED' ? 'text-rose-600' : 'text-slate-500'
-                              }`}
-                            >
-                              {it.errorMessage}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {it.targetLink && (
-                          <a
-                            href={it.targetLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
-                          >
-                            Ver <ExternalLink size={11} />
-                          </a>
-                        )}
-                      </div>
+                  {filteredItems.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                      Nenhum item com este status neste lote.
                     </div>
-                  ))}
+                  ) : (
+                    filteredItems.map((it) => {
+                      const wpEditUrl = buildWpAdminEditUrl(targetUrl, it.targetPostId)
+                      return (
+                        <div
+                          key={it.id}
+                          className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            {it.status === 'SUCCESS' ? (
+                              <CheckCircle2
+                                size={15}
+                                className="text-emerald-600 shrink-0 mt-0.5"
+                              />
+                            ) : it.status === 'PROCESSING' ? (
+                              <Loader2
+                                size={15}
+                                className="text-primary animate-spin shrink-0 mt-0.5"
+                              />
+                            ) : it.status === 'SKIPPED' ? (
+                              <SkipForward size={15} className="text-slate-400 shrink-0 mt-0.5" />
+                            ) : it.status === 'FAILED' ? (
+                              <AlertCircle size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                            ) : (
+                              <Clock size={15} className="text-amber-500 shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-800 truncate">
+                                #{it.sourcePostId} — {it.sourceTitle || 'Carregando título...'}
+                              </p>
+                              {it.errorMessage && (
+                                <p
+                                  className={`text-[11px] mt-0.5 ${
+                                    it.status === 'FAILED' ? 'text-rose-600' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {it.errorMessage}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            {wpEditUrl && (
+                              <a
+                                href={wpEditUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:underline"
+                                title="Editar no WP-Admin do destino"
+                              >
+                                <FileEdit size={11} />
+                                <span>WP-Admin</span>
+                              </a>
+                            )}
+                            {it.targetLink && (
+                              <a
+                                href={it.targetLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline"
+                              >
+                                Ver <ExternalLink size={11} />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
                 </div>
               </div>
             )}

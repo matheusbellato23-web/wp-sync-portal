@@ -7,15 +7,18 @@ import {
   Save,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   ExternalLink,
   Loader2,
   Clock,
   FileText,
+  FileEdit,
   Terminal,
   Timer,
 } from 'lucide-react'
 import { formatBrDateTime, toBrazilDateTimeLocal } from '@/lib/date'
 import { apiUrl } from '@/lib/base-path'
+import { buildWpAdminEditUrl, getSyncModeLabel, getWpStatusLabel } from '@/lib/wp-urls'
 
 type DurationPreset = '24h' | '3d' | '7d' | '15d' | '30d' | 'custom' | 'indefinite'
 
@@ -29,9 +32,9 @@ const DURATION_OPTIONS: Array<{ id: DurationPreset; label: string; hint: string 
   { id: 'indefinite', label: 'Sem prazo', hint: 'Até desativar' },
 ]
 
-function formatRemainingTime(expiresAtIso: string | null): string {
+function formatRemainingTime(expiresAtIso: string | null, nowMs: number): string {
   if (!expiresAtIso) return ''
-  const diffMs = new Date(expiresAtIso).getTime() - Date.now()
+  const diffMs = new Date(expiresAtIso).getTime() - nowMs
   if (diffMs <= 0) return 'Prazo encerrado'
   const totalMins = Math.floor(diffMs / 60_000)
   const days = Math.floor(totalMins / (60 * 24))
@@ -40,6 +43,17 @@ function formatRemainingTime(expiresAtIso: string | null): string {
   if (days > 0) return `restam ${days}d ${hours}h`
   if (hours > 0) return `restam ${hours}h ${mins}min`
   return `restam ${mins}min`
+}
+
+interface SavedAutoConfig {
+  autoSyncEnabled: boolean
+  durationPreset: DurationPreset
+  customUntil: string
+  intervalMinutes: number
+  lookbackHours: number
+  defaultStatus: 'draft' | 'publish'
+  defaultDateMode: 'now' | 'original'
+  rehostInlineImages: boolean
 }
 
 export default function AutomacaoPage() {
@@ -61,10 +75,20 @@ export default function AutomacaoPage() {
   const [lastStatus, setLastStatus] = useState<string | null>(null)
   const [lastMessage, setLastMessage] = useState<string | null>(null)
   const [hasCredentials, setHasCredentials] = useState(false)
+  const [targetUrl, setTargetUrl] = useState('')
+  const [savedSnapshot, setSavedSnapshot] = useState<SavedAutoConfig | null>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
 
   const [tab, setTab] = useState<'posts' | 'logs'>('posts')
+  const [postFilter, setPostFilter] = useState<'ALL' | 'SYNCED' | 'FAILED'>('ALL')
   const [syncedPosts, setSyncedPosts] = useState<any[]>([])
   const [logs, setLogs] = useState<any[]>([])
+
+  // Tick every 60s so remaining time stays accurate
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
 
   const loadAll = async () => {
     setLoading(true)
@@ -75,28 +99,49 @@ export default function AutomacaoPage() {
       ])
       if (cfgRes.ok) {
         const { config } = await cfgRes.json()
-        setAutoSyncEnabled(Boolean(config.autoSyncEnabled))
-        setDurationPreset((config.autoSyncDurationPreset as DurationPreset) || '7d')
+        const enabled = Boolean(config.autoSyncEnabled)
+        const preset = (config.autoSyncDurationPreset as DurationPreset) || '7d'
+        const customStr = config.autoSyncExpiresAt
+          ? toBrazilDateTimeLocal(config.autoSyncExpiresAt)
+          : toBrazilDateTimeLocal(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000))
+        const interval = config.autoSyncIntervalMinutes || 15
+        const lookback = config.autoSyncLookbackHours || 48
+        const status: 'draft' | 'publish' =
+          config.defaultStatus === 'publish' ? 'publish' : 'draft'
+        const dateMode: 'now' | 'original' =
+          config.defaultDateMode === 'original' ? 'original' : 'now'
+        const rehost = Boolean(config.rehostInlineImages)
+
+        setAutoSyncEnabled(enabled)
+        setDurationPreset(preset)
         setExpiresAt(config.autoSyncExpiresAt || null)
-        if (config.autoSyncExpiresAt) {
-          setCustomUntil(toBrazilDateTimeLocal(config.autoSyncExpiresAt))
-        } else {
-          setCustomUntil(toBrazilDateTimeLocal(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)))
-        }
-        setIntervalMinutes(config.autoSyncIntervalMinutes || 15)
-        setLookbackHours(config.autoSyncLookbackHours || 48)
-        setDefaultStatus(config.defaultStatus === 'publish' ? 'publish' : 'draft')
-        setDefaultDateMode(config.defaultDateMode === 'original' ? 'original' : 'now')
-        setRehostInlineImages(Boolean(config.rehostInlineImages))
+        setCustomUntil(customStr)
+        setIntervalMinutes(interval)
+        setLookbackHours(lookback)
+        setDefaultStatus(status)
+        setDefaultDateMode(dateMode)
+        setRehostInlineImages(rehost)
         setLastRunAt(config.autoSyncLastRunAt)
         setLastStatus(config.autoSyncLastStatus)
         setLastMessage(config.autoSyncLastMessage)
         setHasCredentials(Boolean(config.hasCredentials))
+        if (config.targetUrl) setTargetUrl(config.targetUrl)
+        setSavedSnapshot({
+          autoSyncEnabled: enabled,
+          durationPreset: preset,
+          customUntil: customStr,
+          intervalMinutes: interval,
+          lookbackHours: lookback,
+          defaultStatus: status,
+          defaultDateMode: dateMode,
+          rehostInlineImages: rehost,
+        })
       }
       if (histRes.ok) {
         const h = await histRes.json()
         setSyncedPosts(h.posts || [])
         setLogs(h.logs || [])
+        if (h.targetUrl) setTargetUrl(h.targetUrl)
       }
     } finally {
       setLoading(false)
@@ -106,6 +151,18 @@ export default function AutomacaoPage() {
   useEffect(() => {
     loadAll()
   }, [])
+
+  const isDirty = Boolean(
+    savedSnapshot &&
+      (savedSnapshot.autoSyncEnabled !== autoSyncEnabled ||
+        savedSnapshot.durationPreset !== durationPreset ||
+        (durationPreset === 'custom' && savedSnapshot.customUntil !== customUntil) ||
+        savedSnapshot.intervalMinutes !== intervalMinutes ||
+        savedSnapshot.lookbackHours !== lookbackHours ||
+        savedSnapshot.defaultStatus !== defaultStatus ||
+        savedSnapshot.defaultDateMode !== defaultDateMode ||
+        savedSnapshot.rehostInlineImages !== rehostInlineImages)
+  )
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -130,6 +187,16 @@ export default function AutomacaoPage() {
       if (!res.ok) throw new Error(data.error || 'Erro ao salvar.')
 
       setExpiresAt(data.config?.autoSyncExpiresAt || null)
+      setSavedSnapshot({
+        autoSyncEnabled,
+        durationPreset,
+        customUntil,
+        intervalMinutes,
+        lookbackHours,
+        defaultStatus,
+        defaultDateMode,
+        rehostInlineImages,
+      })
       setFeedback({
         type: 'success',
         msg: autoSyncEnabled
@@ -147,6 +214,18 @@ export default function AutomacaoPage() {
   }
 
   const handleRunNow = async () => {
+    const activeStatus = savedSnapshot?.defaultStatus || defaultStatus
+    const activeLookback = savedSnapshot?.lookbackHours || lookbackHours
+    const statusLabel = activeStatus === 'draft' ? 'RASCUNHO' : 'PUBLICADAS IMEDIATAMENTE'
+    const dirtyWarning = isDirty
+      ? '\n\n⚠️ Atenção: você fez alterações no formulário que ainda NÃO foram salvas. A execução usará as opções salvas anteriormente.'
+      : ''
+
+    const confirmed = window.confirm(
+      `Executar verificação agora?\n\nAs matérias pendentes das últimas ${activeLookback}h serão enviadas como ${statusLabel}.${dirtyWarning}`
+    )
+    if (!confirmed) return
+
     setRunning(true)
     setFeedback(null)
     try {
@@ -167,6 +246,11 @@ export default function AutomacaoPage() {
       setRunning(false)
     }
   }
+
+  const filteredSyncedPosts = syncedPosts.filter((p) => {
+    if (postFilter === 'ALL') return true
+    return p.status === postFilter
+  })
 
   if (loading) {
     return (
@@ -201,6 +285,15 @@ export default function AutomacaoPage() {
         </button>
       </div>
 
+      {isDirty && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2">
+          <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+          <span>
+            Você alterou opções do Auto-Sync. Clique em <strong>Salvar Automação</strong> abaixo para aplicar.
+          </span>
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
@@ -224,112 +317,112 @@ export default function AutomacaoPage() {
         className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5"
       >
         <div data-tour="autosync-panel" className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-          <div className="flex items-start gap-3">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                autoSyncEnabled
-                  ? 'bg-emerald-100 text-emerald-700'
-                  : 'bg-slate-100 text-slate-500'
-              }`}
-            >
-              <Zap size={20} />
-            </div>
-            <div>
-              <h2 className="font-archivo-black text-base text-editorial-black">
-                Sincronismo Automático
-              </h2>
-              <p className="text-xs text-slate-500">
-                Desativado por padrão. Ative apenas quando quiser sincronizar novas matérias automaticamente pelo período escolhido abaixo.
-              </p>
-            </div>
-          </div>
-
-          <label className="inline-flex items-center gap-3 cursor-pointer shrink-0">
-            <span
-              className={`text-xs font-bold ${
-                autoSyncEnabled ? 'text-emerald-700' : 'text-slate-500'
-              }`}
-            >
-              {autoSyncEnabled ? 'ATIVADO' : 'DESATIVADO'}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoSyncEnabled}
-              onClick={() => setAutoSyncEnabled((v) => !v)}
-              className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${
-                autoSyncEnabled ? 'bg-emerald-600' : 'bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                  autoSyncEnabled ? 'translate-x-6' : 'translate-x-1'
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  autoSyncEnabled
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : 'bg-slate-100 text-slate-500'
                 }`}
-              />
-            </button>
-          </label>
-        </div>
-
-        {/* Active countdown banner */}
-        {autoSyncEnabled && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
-            <div className="flex items-center gap-2 font-semibold">
-              <Timer size={16} className="text-emerald-600 shrink-0" />
-              {expiresAt ? (
-                <span>
-                  Prazo atual: ativo até <strong>{formatBrDateTime(expiresAt)}</strong> (
-                  {formatRemainingTime(expiresAt)}) — após isso, desliga automaticamente.
-                </span>
-              ) : (
-                <span>
-                  Prazo atual: <strong>tempo indeterminado</strong> (ativo até você desativar manualmente).
-                </span>
-              )}
+              >
+                <Zap size={20} />
+              </div>
+              <div>
+                <h2 className="font-archivo-black text-base text-editorial-black">
+                  Sincronismo Automático
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Desativado por padrão. Ative apenas quando quiser sincronizar novas matérias automaticamente pelo período escolhido abaixo.
+                </p>
+              </div>
             </div>
-          </div>
-        )}
 
-        {/* Duration Selector */}
-        <div className="space-y-2.5">
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-            Por quanto tempo manter o sincronismo automático ativo?
-          </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-            {DURATION_OPTIONS.map((opt) => {
-              const selected = durationPreset === opt.id
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setDurationPreset(opt.id)}
-                  className={`p-2.5 rounded-lg border text-left transition-all ${
-                    selected
-                      ? 'border-primary bg-primary/10 text-primary shadow-sm'
-                      : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+            <label className="inline-flex items-center gap-3 cursor-pointer shrink-0">
+              <span
+                className={`text-xs font-bold ${
+                  autoSyncEnabled ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                {autoSyncEnabled ? 'ATIVADO' : 'DESATIVADO'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSyncEnabled}
+                onClick={() => setAutoSyncEnabled((v) => !v)}
+                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${
+                  autoSyncEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    autoSyncEnabled ? 'translate-x-6' : 'translate-x-1'
                   }`}
-                >
-                  <span className="block text-xs font-bold">{opt.label}</span>
-                  <span className="block text-[10px] opacity-75 mt-0.5">{opt.hint}</span>
-                </button>
-              )
-            })}
+                />
+              </button>
+            </label>
           </div>
 
-          {durationPreset === 'custom' && (
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 max-w-sm space-y-1.5">
-              <label className="block text-[11px] font-bold uppercase text-slate-600">
-                Encerrar automaticamente em (Horário de Brasília)
-              </label>
-              <input
-                type="datetime-local"
-                value={customUntil}
-                onChange={(e) => setCustomUntil(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-              />
+          {/* Active countdown banner */}
+          {autoSyncEnabled && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+              <div className="flex items-center gap-2 font-semibold">
+                <Timer size={16} className="text-emerald-600 shrink-0" />
+                {expiresAt ? (
+                  <span>
+                    Prazo atual: ativo até <strong>{formatBrDateTime(expiresAt)}</strong> (
+                    {formatRemainingTime(expiresAt, nowMs)}) — após isso, desliga automaticamente.
+                  </span>
+                ) : (
+                  <span>
+                    Prazo atual: <strong>tempo indeterminado</strong> (ativo até você desativar manualmente).
+                  </span>
+                )}
+              </div>
             </div>
           )}
-        </div>
+
+          {/* Duration Selector */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+              Por quanto tempo manter o sincronismo automático ativo?
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+              {DURATION_OPTIONS.map((opt) => {
+                const selected = durationPreset === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDurationPreset(opt.id)}
+                    className={`p-2.5 rounded-lg border text-left transition-all ${
+                      selected
+                        ? 'border-primary bg-primary/10 text-primary shadow-sm'
+                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="block text-xs font-bold">{opt.label}</span>
+                    <span className="block text-[10px] opacity-75 mt-0.5">{opt.hint}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {durationPreset === 'custom' && (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 max-w-sm space-y-1.5">
+                <label className="block text-[11px] font-bold uppercase text-slate-600">
+                  Encerrar automaticamente em (Horário de Brasília)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={customUntil}
+                  onChange={(e) => setCustomUntil(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Fine controls */}
@@ -444,77 +537,120 @@ export default function AutomacaoPage() {
 
       {/* History & Logs Tabs */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTab('posts')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
-              tab === 'posts'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <FileText size={13} />
-            <span>Matérias Replicadas ({syncedPosts.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('logs')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
-              tab === 'logs' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <Terminal size={13} />
-            <span>Logs do Sistema ({logs.length})</span>
-          </button>
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('posts')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
+                tab === 'posts'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              <FileText size={13} />
+              <span>Matérias Replicadas ({syncedPosts.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('logs')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
+                tab === 'logs' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              <Terminal size={13} />
+              <span>Logs do Sistema ({logs.length})</span>
+            </button>
+          </div>
+
+          {tab === 'posts' && syncedPosts.length > 0 && (
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'ALL', label: 'Todas' },
+                  { id: 'SYNCED', label: 'Sucesso' },
+                  { id: 'FAILED', label: 'Erros' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setPostFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                    postFilter === f.id
+                      ? 'bg-primary text-white'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {tab === 'posts' ? (
           <div className="divide-y divide-slate-100">
-            {syncedPosts.length === 0 ? (
+            {filteredSyncedPosts.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
-                Nenhuma matéria replicada registrada ainda.
+                Nenhuma matéria encontrada neste filtro.
               </div>
             ) : (
-              syncedPosts.map((p) => (
-                <div
-                  key={p.id}
-                  className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="font-bold text-slate-800 truncate">{p.sourceTitle}</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Origem #{p.sourcePostId} → Destino #{p.targetPostId || '—'} ({p.targetStatus}) ·{' '}
-                      {formatBrDateTime(p.updatedAt)} · Modo: <strong>{p.mode}</strong> ·{' '}
-                      {p.rehostedImagesCount} foto(s)
-                    </p>
-                    {p.errorMessage && (
-                      <p className="text-[11px] text-amber-700 mt-0.5">{p.errorMessage}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                        p.status === 'SYNCED'
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : 'bg-rose-100 text-rose-700'
-                      }`}
-                    >
-                      {p.status}
-                    </span>
-                    {p.targetLink && (
-                      <a
-                        href={p.targetLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-1.5 rounded text-slate-400 hover:text-primary hover:bg-slate-100"
+              filteredSyncedPosts.map((p) => {
+                const wpEditUrl = buildWpAdminEditUrl(targetUrl, p.targetPostId)
+                return (
+                  <div
+                    key={p.id}
+                    className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-800 truncate">{p.sourceTitle}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Origem #{p.sourcePostId} → Destino #{p.targetPostId || '—'} (
+                        {getWpStatusLabel(p.targetStatus)}) · {formatBrDateTime(p.updatedAt)} ·
+                        Modo: <strong>{getSyncModeLabel(p.mode)}</strong> · {p.rehostedImagesCount}{' '}
+                        foto(s)
+                      </p>
+                      {p.errorMessage && (
+                        <p className="text-[11px] text-amber-700 mt-0.5">{p.errorMessage}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                          p.status === 'SYNCED'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
                       >
-                        <ExternalLink size={13} />
-                      </a>
-                    )}
+                        {p.status === 'SYNCED' ? 'OK' : 'ERRO'}
+                      </span>
+                      {wpEditUrl && (
+                        <a
+                          href={wpEditUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1.5 rounded text-blue-700 hover:bg-blue-50"
+                          title="Editar no WP-Admin do destino"
+                        >
+                          <FileEdit size={13} />
+                        </a>
+                      )}
+                      {p.targetLink && (
+                        <a
+                          href={p.targetLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1.5 rounded text-slate-400 hover:text-primary hover:bg-slate-100"
+                          title="Abrir link no destino"
+                        >
+                          <ExternalLink size={13} />
+                        </a>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         ) : (

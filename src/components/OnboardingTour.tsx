@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   Sparkles,
@@ -18,6 +18,7 @@ export interface TourStep {
   id: string
   route: string
   selector?: string
+  mobileSelector?: string
   badge: string
   attention?: boolean
   title: string
@@ -34,12 +35,12 @@ interface Rect {
 
 interface OnboardingTourProps {
   userName?: string | null
+  userEmail?: string | null
   initialDismissed?: boolean
   ready: boolean
 }
 
 const SESSION_SKIP_KEY = 'wpsync_tour_skipped_session'
-const LOCAL_DISMISS_KEY = 'wpsync_tour_dismissed_v1'
 
 export function dispatchStartOnboardingTour() {
   if (typeof window !== 'undefined') {
@@ -47,8 +48,21 @@ export function dispatchStartOnboardingTour() {
   }
 }
 
+function isElementVisibleInViewport(el: HTMLElement): boolean {
+  const style = window.getComputedStyle(el)
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    return false
+  }
+  const r = el.getBoundingClientRect()
+  if (r.width < 4 || r.height < 4) return false
+  // Reject off-canvas elements (e.g. collapsed mobile sidebar translated to -100%)
+  if (r.right <= 8 || r.left >= window.innerWidth - 8) return false
+  return true
+}
+
 export default function OnboardingTour({
   userName,
+  userEmail,
   initialDismissed = false,
   ready,
 }: OnboardingTourProps) {
@@ -86,10 +100,11 @@ export default function OnboardingTour({
       id: 'sidebar-nav',
       route: '/',
       selector: '[data-tour="sidebar-nav"]',
+      mobileSelector: '[data-tour="mobile-menu-btn"]',
       badge: 'Navegação',
       title: 'Suas 5 áreas do portal',
       description:
-        'Use o menu lateral para alternar entre Visão Geral, Varredura & Envio (onde você escolhe as matérias), Lotes & Fila (progresso de envios em massa), Auto-Sync & Logs e Configurações.',
+        'Use o menu para alternar entre Visão Geral, Varredura & Envio (onde você escolhe as matérias), Lotes & Fila (progresso de envios em massa), Auto-Sync & Logs e Configurações.',
     },
     {
       id: 'scan-filters',
@@ -135,6 +150,7 @@ export default function OnboardingTour({
       id: 'tour-reopen',
       route: '/',
       selector: '[data-tour="tour-reopen-btn"]',
+      mobileSelector: '[data-tour="tour-reopen-mobile"]',
       badge: 'Sempre à Mão',
       title: `Tudo pronto, ${firstName}!`,
       description:
@@ -147,23 +163,23 @@ export default function OnboardingTour({
   const [dontShowAgain, setDontShowAgain] = useState(false)
   const [targetRect, setTargetRect] = useState<Rect | null>(null)
   const [viewport, setViewport] = useState({ w: 1280, h: 800 })
+  const [cardHeight, setCardHeight] = useState(320)
+  const cardRef = useRef<HTMLDivElement | null>(null)
   const autoOpenedRef = useRef(false)
 
   const currentStep = steps[stepIndex] || steps[0]
 
-  // Open automatically on first access if not dismissed in DB / local / session
+  // Open automatically on first access if not dismissed in DB or skipped in current session
   useEffect(() => {
     if (!ready || autoOpenedRef.current) return
     autoOpenedRef.current = true
 
     let skippedSession = false
-    let dismissedLocal = false
     try {
       skippedSession = sessionStorage.getItem(SESSION_SKIP_KEY) === '1'
-      dismissedLocal = localStorage.getItem(LOCAL_DISMISS_KEY) === '1'
     } catch {}
 
-    if (!initialDismissed && !dismissedLocal && !skippedSession) {
+    if (!initialDismissed && !skippedSession) {
       const timer = setTimeout(() => {
         setStepIndex(0)
         setOpen(true)
@@ -183,23 +199,27 @@ export default function OnboardingTour({
     return () => window.removeEventListener('wpsync-start-tour', handleReopen)
   }, [])
 
-  // Persist "don't show again" permanently in DB + localStorage
-  const persistDismiss = useCallback(async (permanent: boolean) => {
-    try {
-      sessionStorage.setItem(SESSION_SKIP_KEY, '1')
-      if (permanent) {
-        localStorage.setItem(LOCAL_DISMISS_KEY, '1')
-      }
-    } catch {}
+  // Persist "don't show again" permanently in DB + notify PortalShell
+  const persistDismiss = useCallback(
+    async (permanent: boolean) => {
+      try {
+        sessionStorage.setItem(SESSION_SKIP_KEY, '1')
+        if (permanent && userEmail) {
+          localStorage.setItem(`wpsync_tour_dismissed_v1_${userEmail}`, '1')
+        }
+      } catch {}
 
-    if (permanent) {
-      fetch(apiUrl('/api/auth/me'), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ onboardingDismissed: true }),
-      }).catch(() => {})
-    }
-  }, [])
+      if (permanent) {
+        window.dispatchEvent(new Event('wpsync-tour-dismissed'))
+        fetch(apiUrl('/api/auth/me'), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ onboardingDismissed: true }),
+        }).catch(() => {})
+      }
+    },
+    [userEmail]
+  )
 
   const handleClose = useCallback(
     (permanent = false) => {
@@ -249,6 +269,22 @@ export default function OnboardingTour({
     return () => window.removeEventListener('resize', updateVp)
   }, [])
 
+  // Measure actual rendered card height so popover NEVER overlaps spotlight or clips offscreen
+  useLayoutEffect(() => {
+    if (!open || !cardRef.current) return
+    const updateHeight = () => {
+      if (cardRef.current) {
+        setCardHeight(Math.ceil(cardRef.current.getBoundingClientRect().height))
+      }
+    }
+    updateHeight()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateHeight)
+      ro.observe(cardRef.current)
+      return () => ro.disconnect()
+    }
+  }, [open, stepIndex, viewport.w])
+
   // Navigate to step's route if needed, then locate and spotlight the target element
   useEffect(() => {
     if (!open) return
@@ -259,43 +295,65 @@ export default function OnboardingTour({
       return
     }
 
-    if (!currentStep.selector) {
+    const activeSelector =
+      viewport.w < 768 && currentStep.mobileSelector
+        ? currentStep.mobileSelector
+        : currentStep.selector
+
+    if (!activeSelector) {
       setTargetRect(null)
       return
     }
 
     let cancelled = false
     let attempts = 0
-    const maxAttempts = 28
+    const maxAttempts = 30
+    let observedEl: HTMLElement | null = null
+    let resizeObserver: ResizeObserver | null = null
 
-    const measure = (shouldScroll: boolean): boolean => {
-      const el = document.querySelector(currentStep.selector!) as HTMLElement | null
-      if (!el) return false
-      const r = el.getBoundingClientRect()
-      if (r.width < 4 || r.height < 4) return false
-
-      if (shouldScroll) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
-      }
+    const applyRect = (el: HTMLElement) => {
+      if (cancelled || !isElementVisibleInViewport(el)) return false
       const fresh = el.getBoundingClientRect()
       const pad = 8
+      const top = Math.max(6, fresh.top - pad)
+      const left = Math.max(6, fresh.left - pad)
+      const maxWidth = window.innerWidth - left - 6
+      const maxHeight = window.innerHeight - top - 6
       setTargetRect({
-        top: Math.max(6, fresh.top - pad),
-        left: Math.max(6, fresh.left - pad),
-        width: Math.min(window.innerWidth - 12, fresh.width + pad * 2),
-        height: Math.min(window.innerHeight - 12, fresh.height + pad * 2),
+        top,
+        left,
+        width: Math.max(24, Math.min(maxWidth, fresh.width + pad * 2)),
+        height: Math.max(24, Math.min(maxHeight, fresh.height + pad * 2)),
       })
       return true
     }
 
-    // Retry briefly while page data finishes rendering
+    const measure = (shouldScroll: boolean): boolean => {
+      const el = document.querySelector(activeSelector) as HTMLElement | null
+      if (!el || !isElementVisibleInViewport(el)) return false
+
+      if (shouldScroll) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+      }
+      const ok = applyRect(el)
+      if (ok && el !== observedEl && typeof ResizeObserver !== 'undefined') {
+        if (resizeObserver) resizeObserver.disconnect()
+        observedEl = el
+        resizeObserver = new ResizeObserver(() => applyRect(el))
+        resizeObserver.observe(el)
+      }
+      return ok
+    }
+
+    // Immediate measure + retry while route/data renders and smooth scroll finishes
+    measure(true)
     const poll = setInterval(() => {
       if (cancelled) return
       attempts++
-      if (measure(attempts === 1 || attempts === 4)) {
-        // Keep measuring briefly to catch smooth scroll end
-        if (attempts >= 6) clearInterval(poll)
-      } else if (attempts >= maxAttempts) {
+      const found = measure(attempts === 2)
+      if (found && attempts >= 10) {
+        clearInterval(poll)
+      } else if (!found && attempts >= maxAttempts) {
         setTargetRect(null)
         clearInterval(poll)
       }
@@ -308,10 +366,20 @@ export default function OnboardingTour({
     return () => {
       cancelled = true
       clearInterval(poll)
+      if (resizeObserver) resizeObserver.disconnect()
       window.removeEventListener('scroll', onScrollOrResize, true)
       window.removeEventListener('resize', onScrollOrResize)
     }
-  }, [open, stepIndex, pathname, currentStep.route, currentStep.selector, router])
+  }, [
+    open,
+    stepIndex,
+    pathname,
+    currentStep.route,
+    currentStep.selector,
+    currentStep.mobileSelector,
+    viewport.w,
+    router,
+  ])
 
   if (!open) return null
 
@@ -319,19 +387,19 @@ export default function OnboardingTour({
   const isLast = stepIndex === steps.length - 1
   const progressPct = Math.round(((stepIndex + 1) / steps.length) * 100)
 
-  // Compute smart popover position that never overlaps the spotlighted element or clips offscreen
+  // Compute smart popover position using actual measured card height
   const cardWidth = Math.min(410, viewport.w - 24)
-  const estimatedCardHeight = 290
+  const effectiveHeight = Math.min(cardHeight, viewport.h - 24)
   let cardStyle: React.CSSProperties = {}
 
   if (!targetRect) {
-    // Centered modal (Welcome step or fallback when element isn't visible)
     cardStyle = {
       position: 'fixed',
       top: '50%',
       left: '50%',
       transform: 'translate(-50%, -50%)',
       width: Math.min(470, viewport.w - 24),
+      maxHeight: 'calc(100vh - 24px)',
     }
   } else {
     const gap = 16
@@ -343,43 +411,32 @@ export default function OnboardingTour({
     let top = 16
     let left = 16
 
-    if (spaceBelow >= estimatedCardHeight + gap) {
-      // Place below target
+    if (spaceBelow >= effectiveHeight + gap) {
       top = targetRect.top + targetRect.height + gap
       left = targetRect.left + targetRect.width / 2 - cardWidth / 2
-    } else if (spaceAbove >= estimatedCardHeight + gap) {
-      // Place above target
-      top = targetRect.top - estimatedCardHeight - gap
+    } else if (spaceAbove >= effectiveHeight + gap) {
+      top = targetRect.top - effectiveHeight - gap
       left = targetRect.left + targetRect.width / 2 - cardWidth / 2
     } else if (spaceRight >= cardWidth + gap) {
-      // Place to the right (great for Sidebar spotlight!)
       left = targetRect.left + targetRect.width + gap
-      top = Math.min(
-        Math.max(16, targetRect.top + 12),
-        viewport.h - estimatedCardHeight - 16
-      )
+      top = Math.min(Math.max(16, targetRect.top + 12), viewport.h - effectiveHeight - 16)
     } else if (spaceLeft >= cardWidth + gap) {
-      // Place to the left
       left = targetRect.left - cardWidth - gap
-      top = Math.min(
-        Math.max(16, targetRect.top + 12),
-        viewport.h - estimatedCardHeight - 16
-      )
+      top = Math.min(Math.max(16, targetRect.top + 12), viewport.h - effectiveHeight - 16)
     } else {
-      // Tall element covering most of screen (mobile / large filter box): dock neatly at bottom
-      top = Math.max(16, viewport.h - estimatedCardHeight - 16)
+      top = Math.max(12, viewport.h - effectiveHeight - 12)
       left = (viewport.w - cardWidth) / 2
     }
 
-    // Clamp cleanly inside viewport
     left = Math.max(12, Math.min(left, viewport.w - cardWidth - 12))
-    top = Math.max(12, Math.min(top, viewport.h - estimatedCardHeight - 12))
+    top = Math.max(12, Math.min(top, viewport.h - effectiveHeight - 12))
 
     cardStyle = {
       position: 'fixed',
       top,
       left,
       width: cardWidth,
+      maxHeight: 'calc(100vh - 24px)',
     }
   }
 
@@ -401,7 +458,6 @@ export default function OnboardingTour({
       {/* Spotlight Cutout (dims everything outside the focused element!) */}
       {targetRect && (
         <>
-          {/* Clickable blocker layer so user stays focused on the tour */}
           <div className="fixed inset-0 bg-transparent" />
 
           <div
@@ -418,7 +474,6 @@ export default function OnboardingTour({
               boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.78)',
             }}
           >
-            {/* Subtle pulsing beacon tag on the spotlighted area */}
             <div
               className={`absolute -top-3 left-3 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-md ${
                 currentStep.attention
@@ -439,8 +494,9 @@ export default function OnboardingTour({
 
       {/* Floating Modal / Popover Card */}
       <div
+        ref={cardRef}
         style={cardStyle}
-        className="z-[102] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden transition-all duration-300"
+        className="z-[102] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-y-auto transition-all duration-300"
       >
         {/* Top Progress Bar */}
         <div className="h-1.5 w-full bg-slate-100">
@@ -514,6 +570,28 @@ export default function OnboardingTour({
             </div>
           )}
 
+          {/* Clickable Step Dots */}
+          <div className="flex items-center justify-center gap-1.5 pt-0.5">
+            {steps.map((s, idx) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setStepIndex(idx)}
+                aria-label={`Ir para passo ${idx + 1}: ${s.title}`}
+                title={`${idx + 1}. ${s.title}`}
+                className={`h-2 rounded-full transition-all ${
+                  idx === stepIndex
+                    ? s.attention
+                      ? 'w-6 bg-amber-500'
+                      : 'w-6 bg-primary'
+                    : idx < stepIndex
+                    ? 'w-2 bg-primary/40 hover:bg-primary/70'
+                    : 'w-2 bg-slate-200 hover:bg-slate-300'
+                }`}
+              />
+            ))}
+          </div>
+
           {/* Footer Controls */}
           <div className="pt-2 border-t border-slate-100 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -558,11 +636,7 @@ export default function OnboardingTour({
                 }`}
               >
                 <span>
-                  {isFirst
-                    ? 'Começar Tour'
-                    : isLast
-                    ? 'Concluir'
-                    : 'Próximo'}
+                  {isFirst ? 'Começar Tour' : isLast ? 'Concluir' : 'Próximo'}
                 </span>
                 {isLast ? <CheckCircle2 size={14} /> : <ArrowRight size={14} />}
               </button>
@@ -570,7 +644,7 @@ export default function OnboardingTour({
 
             {/* Don't show again control */}
             {!isLast && (
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <label className="inline-flex items-center gap-2 text-[11px] text-slate-500 cursor-pointer select-none hover:text-slate-700">
                   <input
                     type="checkbox"

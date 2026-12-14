@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { getSyncConfig, hasTargetCredentials, normalizeBaseUrl } from '@/lib/config'
 import { fromBrazilDateTimeLocal, toWpBrazilDateTime } from '@/lib/date'
+import { normalizeTitleForMatch } from '@/lib/formatArticleHtml'
 import { replicateSourcePost } from '@/lib/replicator'
 import {
   buildWpAuthHeader,
@@ -185,7 +186,7 @@ async function runBatchWorker(batchId: string) {
         slug: result.targetSlug,
         link: result.targetLink,
         title: sourcePreview.title,
-        normalizedTitle: sourcePreview.title.toLowerCase(),
+        normalizedTitle: normalizeTitleForMatch(sourcePreview.title),
         status: result.targetStatus,
       })
 

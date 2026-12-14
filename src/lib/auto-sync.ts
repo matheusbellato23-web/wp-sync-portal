@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { getSyncConfig, hasTargetCredentials, normalizeBaseUrl } from '@/lib/config'
+import { normalizeTitleForMatch } from '@/lib/formatArticleHtml'
 import { replicateSourcePost } from '@/lib/replicator'
 import {
   buildWpAuthHeader,
@@ -131,11 +132,20 @@ export async function runAutoSyncCycle(options: { force?: boolean } = {}): Promi
       }
 
       try {
-        await replicateSourcePost(post.id, {
+        const res = await replicateSourcePost(post.id, {
           status: config.defaultStatus === 'publish' ? 'publish' : 'draft',
           dateMode: config.defaultDateMode === 'original' ? 'original' : 'now',
           rehostInlineImages: config.rehostInlineImages,
           mode: 'AUTO',
+        })
+        targetIndex.push({
+          id: res.targetPostId,
+          date: res.publishedAt,
+          slug: res.targetSlug,
+          link: res.targetLink,
+          title: post.title,
+          normalizedTitle: normalizeTitleForMatch(post.title),
+          status: res.targetStatus,
         })
         replicated++
       } catch (err: any) {
@@ -216,22 +226,51 @@ export async function runAutoSyncCycle(options: { force?: boolean } = {}): Promi
 }
 
 /**
+ * Checks whether Auto-Sync is enabled (automatically applying expiration via getSyncConfig)
+ * and whether the configured interval has elapsed since the last run.
+ */
+export async function tickAutoSyncIfDue(): Promise<AutoSyncRunSummary> {
+  const config = await getSyncConfig()
+  if (!config.autoSyncEnabled) {
+    return {
+      ran: false,
+      reason: 'Auto-Sync está desativado.',
+      checked: 0,
+      replicated: 0,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+    }
+  }
+
+  const intervalMs = Math.max(2, config.autoSyncIntervalMinutes || 15) * 60_000
+  const lastRunMs = config.autoSyncLastRunAt ? config.autoSyncLastRunAt.getTime() : 0
+
+  if (Date.now() - lastRunMs < intervalMs) {
+    return {
+      ran: false,
+      reason: 'Aguardando próximo intervalo configurado.',
+      checked: 0,
+      replicated: 0,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+    }
+  }
+
+  return runAutoSyncCycle({ force: false })
+}
+
+/**
  * Starts the lightweight internal ticker (runs every 60s and checks if interval elapsed).
  */
 export function startAutoSyncScheduler() {
   if (globalAutoSync.__autoSyncTimer) return
+  console.log('[AutoSync] Scheduler registered (60s tick)')
 
   globalAutoSync.__autoSyncTimer = setInterval(async () => {
     try {
-      const config = await getSyncConfig()
-      if (!config.autoSyncEnabled) return
-
-      const intervalMs = Math.max(2, config.autoSyncIntervalMinutes || 15) * 60_000
-      const lastRunMs = config.autoSyncLastRunAt ? config.autoSyncLastRunAt.getTime() : 0
-
-      if (Date.now() - lastRunMs >= intervalMs) {
-        await runAutoSyncCycle({ force: false })
-      }
+      await tickAutoSyncIfDue()
     } catch {
       // Ignore transient scheduler errors
     }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -10,10 +10,12 @@ import {
   CheckSquare,
   Square,
   Edit3,
+  FileEdit,
   Send,
   ExternalLink,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Clock,
   Layers,
   Loader2,
@@ -30,6 +32,7 @@ import {
   toBrazilDateTimeLocal,
 } from '@/lib/date'
 import { apiUrl } from '@/lib/base-path'
+import { buildWpAdminEditUrl, formatDateOnlyBr, getWpStatusLabel } from '@/lib/wp-urls'
 
 interface WpUser {
   id: number
@@ -80,7 +83,8 @@ export default function VarreduraPage() {
   const [author, setAuthor] = useState<string>('')
   const [category, setCategory] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'synced'>('all')
-  const [search, setSearch] = useState('')
+  const [searchInput, setSearchInput] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
   const [page, setPage] = useState(1)
   const [activePreset, setActivePreset] = useState<'nov' | '7d' | '30d' | 'all' | 'custom'>('nov')
 
@@ -90,15 +94,26 @@ export default function VarreduraPage() {
   const [metaLoaded, setMetaLoaded] = useState(false)
   const [hasCredentials, setHasCredentials] = useState(true)
   const [targetName, setTargetName] = useState('Destino')
+  const [targetUrl, setTargetUrl] = useState('')
   const [sourceName, setSourceName] = useState('Origem')
 
   // Results
   const [posts, setPosts] = useState<ScannedPost[]>([])
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
+  const [pageSummary, setPageSummary] = useState<{ pending: number; synced: number }>({
+    pending: 0,
+    synced: 0,
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
+  const [toast, setToast] = useState<{
+    type: 'success' | 'error'
+    msg: string
+    editUrl?: string | null
+  } | null>(null)
+
+  const scanAbortRef = useRef<AbortController | null>(null)
 
   // Selection & Quick Actions
   const [selectedMap, setSelectedMap] = useState<Record<number, SelectedItem>>({})
@@ -115,6 +130,7 @@ export default function VarreduraPage() {
   const [batchCustomDate, setBatchCustomDate] = useState('')
   const [batchStaggerMin, setBatchStaggerMin] = useState(0)
   const [batchRehostInline, setBatchRehostInline] = useState(true)
+  const [batchError, setBatchError] = useState('')
   const [submittingBatch, setSubmittingBatch] = useState(false)
 
   // Load metadata once
@@ -129,6 +145,7 @@ export default function VarreduraPage() {
         else setAuthor('all')
         setHasCredentials(Boolean(d.hasCredentials))
         if (d.targetName) setTargetName(d.targetName)
+        if (d.targetUrl) setTargetUrl(d.targetUrl)
         if (d.sourceName) setSourceName(d.sourceName)
         setMetaLoaded(true)
       })
@@ -141,6 +158,13 @@ export default function VarreduraPage() {
   const runScan = useCallback(
     async (pageNum: number, forceRefresh = false) => {
       if (!metaLoaded) return
+
+      if (scanAbortRef.current) {
+        scanAbortRef.current.abort()
+      }
+      const controller = new AbortController()
+      scanAbortRef.current = controller
+
       setLoading(true)
       setError('')
       try {
@@ -150,12 +174,15 @@ export default function VarreduraPage() {
         if (author) qs.set('author', author)
         if (category && category !== 'all') qs.set('category', category)
         if (statusFilter !== 'all') qs.set('status', statusFilter)
-        if (search.trim()) qs.set('search', search.trim())
+        if (appliedSearch.trim()) qs.set('search', appliedSearch.trim())
         qs.set('page', String(pageNum))
         qs.set('perPage', '20')
         if (forceRefresh) qs.set('refresh', '1')
 
-        const res = await fetch(apiUrl(`/api/scan?${qs.toString()}`), { cache: 'no-store' })
+        const res = await fetch(apiUrl(`/api/scan?${qs.toString()}`), {
+          cache: 'no-store',
+          signal: controller.signal,
+        })
         const data = await res.json()
         if (!res.ok) {
           throw new Error(data.error || 'Erro ao carregar matérias.')
@@ -163,20 +190,27 @@ export default function VarreduraPage() {
         setPosts(data.posts || [])
         setTotal(data.total || 0)
         setTotalPages(data.totalPages || 1)
+        setPageSummary(data.pageSummary || { pending: 0, synced: 0 })
       } catch (err: any) {
+        if (err?.name === 'AbortError') return
         setError(err?.message || 'Erro ao conectar no WordPress origem.')
       } finally {
-        setLoading(false)
+        if (scanAbortRef.current === controller) {
+          setLoading(false)
+        }
       }
     },
-    [metaLoaded, after, before, author, category, statusFilter, search]
+    [metaLoaded, after, before, author, category, statusFilter, appliedSearch]
   )
 
   useEffect(() => {
     if (metaLoaded) {
       runScan(page)
     }
-  }, [metaLoaded, page, after, before, author, category, statusFilter, runScan])
+    return () => {
+      scanAbortRef.current?.abort()
+    }
+  }, [metaLoaded, page, runScan])
 
   const applyPreset = (preset: 'nov' | '7d' | '30d' | 'all') => {
     setActivePreset(preset)
@@ -212,14 +246,19 @@ export default function VarreduraPage() {
     })
   }
 
-  const selectAllPendingOnPage = () => {
-    const pendingOnPage = posts.filter(
-      (p) => p.syncState === 'PENDING' || p.syncState === 'FAILED'
-    )
+  const pendingOnPage = posts.filter((p) => p.syncState === 'PENDING' || p.syncState === 'FAILED')
+  const allPendingSelectedOnPage =
+    pendingOnPage.length > 0 && pendingOnPage.every((p) => Boolean(selectedMap[p.id]))
+
+  const toggleSelectPendingOnPage = () => {
     setSelectedMap((prev) => {
       const next = { ...prev }
-      for (const p of pendingOnPage) {
-        next[p.id] = { id: p.id, title: p.title, date: p.date }
+      if (allPendingSelectedOnPage) {
+        for (const p of pendingOnPage) delete next[p.id]
+      } else {
+        for (const p of pendingOnPage) {
+          next[p.id] = { id: p.id, title: p.title, date: p.date }
+        }
       }
       return next
     })
@@ -235,6 +274,22 @@ export default function VarreduraPage() {
       })
       return
     }
+
+    const isSynced = post.syncState === 'SYNCED_PORTAL' || post.syncState === 'EXISTS_TARGET'
+    if (isSynced) {
+      const ok = window.confirm(
+        `A matéria "${post.title}" já existe no ${targetName}. Deseja realmente criar uma nova cópia como ${
+          quickSendStatus === 'draft' ? 'RASCUNHO' : 'PUBLICADA'
+        }?`
+      )
+      if (!ok) return
+    } else if (quickSendStatus === 'publish') {
+      const ok = window.confirm(
+        `Confirmar PUBLICAÇÃO IMEDIATA de "${post.title}" no ${targetName}? (Para revisar antes, mude o envio rápido para "Salvar como Rascunho".)`
+      )
+      if (!ok) return
+    }
+
     setReplicatingId(post.id)
     setToast(null)
     try {
@@ -250,12 +305,14 @@ export default function VarreduraPage() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Erro ao replicar matéria.')
 
+      const editUrl = buildWpAdminEditUrl(targetUrl, data.result?.targetPostId)
       setToast({
         type: 'success',
         msg:
           quickSendStatus === 'draft'
-            ? `Matéria "${post.title}" enviada como RASCUNHO no ${targetName}!`
+            ? `Matéria "${post.title}" salva como RASCUNHO no ${targetName}!`
             : `Matéria "${post.title}" publicada no ${targetName}!`,
+        editUrl,
       })
       setSelectedMap((prev) => {
         const next = { ...prev }
@@ -273,6 +330,7 @@ export default function VarreduraPage() {
   const openSelectedBatchModal = () => {
     const items = Object.values(selectedMap)
     if (items.length === 0) return
+    setBatchError('')
     setBatchItemsToSubmit(items)
     setBatchName(`Seleção manual (${items.length} matérias)`)
     setBatchCustomDate(toBrazilDateTimeLocal(new Date()))
@@ -291,7 +349,7 @@ export default function VarreduraPage() {
           before,
           author,
           category,
-          search,
+          search: appliedSearch.trim() || undefined,
         }),
       })
       const data = await res.json()
@@ -305,8 +363,12 @@ export default function VarreduraPage() {
         return
       }
 
+      setBatchError('')
       setBatchItemsToSubmit(data.pending)
-      const labelPeriod = after && before ? `${after} a ${before}` : 'Período filtrado'
+      const labelPeriod =
+        after && before
+          ? `${formatDateOnlyBr(after)} a ${formatDateOnlyBr(before)}`
+          : 'Período filtrado'
       setBatchName(`Varredura ${labelPeriod} (${data.pending.length} pendentes)`)
       setBatchCustomDate(toBrazilDateTimeLocal(new Date()))
       setBatchModalOpen(true)
@@ -319,6 +381,13 @@ export default function VarreduraPage() {
 
   const handleConfirmBatch = async () => {
     if (batchItemsToSubmit.length === 0) return
+    setBatchError('')
+
+    if (batchDateMode === 'custom' && !batchCustomDate.trim()) {
+      setBatchError('Informe a data e hora inicial para o modo personalizado.')
+      return
+    }
+
     setSubmittingBatch(true)
     try {
       const res = await fetch(apiUrl('/api/replicate/batch'), {
@@ -341,7 +410,7 @@ export default function VarreduraPage() {
       setSelectedMap({})
       router.push(`/lotes?id=${data.batch.id}`)
     } catch (err: any) {
-      setToast({ type: 'error', msg: err?.message || 'Erro ao iniciar lote.' })
+      setBatchError(err?.message || 'Erro ao iniciar lote.')
     } finally {
       setSubmittingBatch(false)
     }
@@ -387,7 +456,7 @@ export default function VarreduraPage() {
       {/* Toast */}
       {toast && (
         <div
-          className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+          className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3 ${
             toast.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-rose-50 border-rose-200 text-rose-800'
@@ -401,14 +470,30 @@ export default function VarreduraPage() {
             )}
             <span className="font-medium">{toast.msg}</span>
           </div>
-          <button type="button" onClick={() => setToast(null)} className="p-1">
-            <X size={14} />
-          </button>
+          <div className="flex items-center gap-2">
+            {toast.editUrl && (
+              <a
+                href={toast.editUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold hover:bg-emerald-800"
+              >
+                <FileEdit size={12} />
+                <span>Abrir no WP-Admin</span>
+              </a>
+            )}
+            <button type="button" onClick={() => setToast(null)} className="p-1">
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 
       {/* Filter Panel */}
-      <div data-tour="scan-filters" className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+      <div
+        data-tour="scan-filters"
+        className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4"
+      >
         {/* Quick Date Presets */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
@@ -517,7 +602,10 @@ export default function VarreduraPage() {
             </label>
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as any)
+                setPage(1)
+              }}
               className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white focus:outline-none focus:border-primary"
             >
               <option value="all">Todas</option>
@@ -533,18 +621,40 @@ export default function VarreduraPage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault()
+                const trimmed = searchInput.trim()
                 setPage(1)
-                runScan(1)
+                if (trimmed === appliedSearch) {
+                  runScan(1)
+                } else {
+                  setAppliedSearch(trimmed)
+                }
               }}
               className="flex gap-1.5"
             >
-              <input
-                type="text"
-                placeholder="Palavra-chave..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-2 text-xs focus:outline-none focus:border-primary"
-              />
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="text"
+                  placeholder="Palavra-chave + Enter"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  className="w-full min-w-0 rounded-lg border border-slate-300 pl-2.5 pr-7 py-2 text-xs focus:outline-none focus:border-primary"
+                />
+                {(searchInput || appliedSearch) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('')
+                      setAppliedSearch('')
+                      setPage(1)
+                    }}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700"
+                    title="Limpar busca"
+                    aria-label="Limpar busca"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
               <button
                 type="submit"
                 className="p-2 rounded-lg bg-slate-900 text-white hover:bg-slate-800 shrink-0"
@@ -560,21 +670,34 @@ export default function VarreduraPage() {
         <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-3 text-slate-600">
             <span>
-              Total encontrado no período: <strong className="text-slate-900">{total}</strong>{' '}
-              matéria(s) · Página <strong>{page}</strong> de <strong>{totalPages || 1}</strong>
+              Total no período: <strong className="text-slate-900">{total}</strong> matéria(s) ·
+              Página <strong>{page}</strong> de <strong>{totalPages || 1}</strong>
             </span>
+            {!loading && (pageSummary.pending > 0 || pageSummary.synced > 0) && (
+              <span className="text-[11px] text-slate-500">
+                (nesta página: <strong className="text-amber-700">{pageSummary.pending}</strong>{' '}
+                pendente(s) · <strong className="text-emerald-700">{pageSummary.synced}</strong> já
+                no destino)
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <label
               data-tour="quick-send-mode"
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1"
+              className={`inline-flex items-center gap-1.5 text-[11px] font-semibold rounded-lg px-2.5 py-1 border ${
+                quickSendStatus === 'publish'
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'bg-slate-50 border-slate-200 text-slate-600'
+              }`}
             >
               <span>Envio rápido:</span>
               <select
                 value={quickSendStatus}
                 onChange={(e) => setQuickSendStatus(e.target.value as 'draft' | 'publish')}
-                className="bg-transparent font-bold text-primary focus:outline-none cursor-pointer"
+                className={`bg-transparent font-bold focus:outline-none cursor-pointer ${
+                  quickSendStatus === 'publish' ? 'text-amber-800' : 'text-primary'
+                }`}
               >
                 <option value="draft">Salvar como Rascunho (Padrão)</option>
                 <option value="publish">Publicar direto</option>
@@ -582,10 +705,13 @@ export default function VarreduraPage() {
             </label>
             <button
               type="button"
-              onClick={selectAllPendingOnPage}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+              onClick={toggleSelectPendingOnPage}
+              disabled={pendingOnPage.length === 0}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 disabled:opacity-40"
             >
-              Marcar pendentes desta página
+              {allPendingSelectedOnPage
+                ? 'Desmarcar pendentes desta página'
+                : 'Marcar pendentes desta página'}
             </button>
             <button
               type="button"
@@ -601,9 +727,18 @@ export default function VarreduraPage() {
       </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-          <AlertCircle size={16} />
-          <span>{error}</span>
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => runScan(page, true)}
+            className="px-3 py-1 rounded bg-rose-700 text-white font-bold hover:bg-rose-800"
+          >
+            Tentar novamente
+          </button>
         </div>
       )}
 
@@ -615,8 +750,56 @@ export default function VarreduraPage() {
             <span>Varrendo matérias do WordPress e cruzando duplicados...</span>
           </div>
         ) : posts.length === 0 ? (
-          <div className="p-12 text-center text-slate-500 text-sm">
-            Nenhuma matéria encontrada com os filtros selecionados.
+          <div className="p-10 text-center space-y-3">
+            {statusFilter === 'pending' && pageSummary.synced > 0 ? (
+              <>
+                <CheckCircle2 size={30} className="mx-auto text-emerald-500" />
+                <p className="text-sm font-bold text-slate-700">
+                  Todas as {pageSummary.synced} matérias da página {page} já estão no {targetName}!
+                </p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  O filtro &ldquo;Somente Pendentes&rdquo; ocultou os itens já replicados desta página. Você pode avançar para a próxima página ou clicar em &ldquo;Coletar TODAS as pendentes&rdquo; no topo.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {page < totalPages && (
+                    <button
+                      type="button"
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="inline-flex items-center gap-1 px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary-dark"
+                    >
+                      <span>Ir para Página {page + 1}</span>
+                      <ChevronRight size={14} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('all')}
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    Mostrar todas desta página
+                  </button>
+                </div>
+              </>
+            ) : statusFilter === 'synced' && pageSummary.pending > 0 ? (
+              <>
+                <Clock size={30} className="mx-auto text-amber-500" />
+                <p className="text-sm font-bold text-slate-700">
+                  Nenhuma matéria da página {page} foi replicada ainda ({pageSummary.pending}{' '}
+                  pendente(s)).
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Mostrar todas desta página
+                </button>
+              </>
+            ) : (
+              <p className="text-slate-500 text-sm">
+                Nenhuma matéria encontrada com os filtros selecionados.
+              </p>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
@@ -624,6 +807,7 @@ export default function VarreduraPage() {
               const checked = Boolean(selectedMap[post.id])
               const isSynced =
                 post.syncState === 'SYNCED_PORTAL' || post.syncState === 'EXISTS_TARGET'
+              const wpEditUrl = buildWpAdminEditUrl(targetUrl, post.targetPostId)
               return (
                 <div
                   key={post.id}
@@ -665,11 +849,13 @@ export default function VarreduraPage() {
                     <div className="flex flex-wrap items-center gap-1.5 mb-1">
                       {post.syncState === 'SYNCED_PORTAL' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
-                          <CheckCircle2 size={11} /> Replicado pelo Portal
+                          <CheckCircle2 size={11} /> Replicado (
+                          {getWpStatusLabel(post.targetStatus)})
                         </span>
                       ) : post.syncState === 'EXISTS_TARGET' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-teal-100 text-teal-800">
-                          <CheckCircle2 size={11} /> Já existe no Destino
+                          <CheckCircle2 size={11} /> Já no Destino (
+                          {getWpStatusLabel(post.targetStatus)})
                         </span>
                       ) : post.syncState === 'FAILED' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-rose-100 text-rose-800">
@@ -695,6 +881,10 @@ export default function VarreduraPage() {
                       {post.title}
                     </h3>
 
+                    {post.syncState === 'FAILED' && post.errorMessage && (
+                      <p className="text-[11px] text-rose-600 mt-0.5">{post.errorMessage}</p>
+                    )}
+
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
                       <span>ID #{post.id}</span>
                       <span>Publicado: {formatBrDateTime(post.date)}</span>
@@ -707,6 +897,16 @@ export default function VarreduraPage() {
                       >
                         Ver na origem <ExternalLink size={10} />
                       </a>
+                      {wpEditUrl && (
+                        <a
+                          href={wpEditUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-blue-700 hover:underline font-bold"
+                        >
+                          Editar no WP-Admin <FileEdit size={10} />
+                        </a>
+                      )}
                       {post.targetLink && (
                         <a
                           href={post.targetLink}
@@ -737,6 +937,8 @@ export default function VarreduraPage() {
                       className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${
                         isSynced
                           ? 'border border-slate-300 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                          : quickSendStatus === 'publish'
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
                           : 'bg-primary hover:bg-primary-dark text-white shadow-sm'
                       }`}
                       title={
@@ -793,9 +995,9 @@ export default function VarreduraPage() {
 
       {/* Floating Bulk Selection Bar */}
       {selectedCount > 0 && (
-        <div className="fixed bottom-4 inset-x-4 md:left-72 z-30 max-w-4xl mx-auto bg-slate-900 text-white rounded-2xl shadow-2xl border border-slate-700 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-3xl bg-slate-900 text-white rounded-2xl shadow-2xl border border-slate-700 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs">
-            <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-primary font-archivo-black text-xs">
+            <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-primary font-archivo-black text-xs shrink-0">
               {selectedCount}
             </span>
             <div>
@@ -807,7 +1009,7 @@ export default function VarreduraPage() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={clearSelection}
@@ -830,8 +1032,8 @@ export default function VarreduraPage() {
       {/* Batch Configuration Modal */}
       {batchModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div>
                 <h2 className="font-archivo-black text-base text-editorial-black">
                   Configurar Envio em Lote
@@ -849,7 +1051,14 @@ export default function VarreduraPage() {
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-5 space-y-4 text-xs overflow-y-auto">
+              {batchError && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-2">
+                  <AlertCircle size={15} className="shrink-0" />
+                  <span>{batchError}</span>
+                </div>
+              )}
+
               <div>
                 <label className="block font-bold uppercase tracking-wider text-slate-600 mb-1">
                   Nome do Lote
@@ -862,7 +1071,7 @@ export default function VarreduraPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold uppercase tracking-wider text-slate-600 mb-1">
                     Status no Destino
@@ -892,6 +1101,15 @@ export default function VarreduraPage() {
                   </select>
                 </div>
               </div>
+
+              {batchStatus === 'publish' && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 flex items-start gap-2">
+                  <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Atenção:</strong> você selecionou <strong>Publicar imediatamente</strong>. Todas as {batchItemsToSubmit.length} matérias ficarão visíveis no {targetName} assim que o lote rodar. Para revisar antes, prefira <strong>Salvar como Rascunho</strong>.
+                  </span>
+                </div>
+              )}
 
               {batchDateMode === 'custom' && (
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
@@ -948,7 +1166,7 @@ export default function VarreduraPage() {
               </p>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setBatchModalOpen(false)}
