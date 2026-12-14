@@ -6,7 +6,7 @@ const prisma = new PrismaClient()
 async function main() {
   const adminEmail = (process.env.ADMIN_EMAIL || 'admin@webco.com.br').trim().toLowerCase()
   const adminPassword = process.env.ADMIN_PASSWORD || 'Admin@2026'
-  const adminName = process.env.ADMIN_NAME || 'Redação'
+  const adminName = process.env.ADMIN_NAME || 'Shirlei'
 
   const existingUser = await prisma.user.findUnique({ where: { email: adminEmail } })
   if (!existingUser) {
@@ -17,9 +17,15 @@ async function main() {
         name: adminName,
         password: hashedPassword,
         role: 'ADMIN',
+        onboardingDismissed: false,
       },
     })
-    console.log(`Seeded initial admin user: ${adminEmail}`)
+    console.log(`Seeded initial admin user: ${adminEmail} (${adminName})`)
+  } else if (existingUser.name === 'Redação' && !process.env.ADMIN_NAME) {
+    await prisma.user.update({
+      where: { id: existingUser.id },
+      data: { name: 'Shirlei' },
+    })
   }
 
   const existingConfig = await prisma.syncConfig.findUnique({ where: { id: 'default' } })

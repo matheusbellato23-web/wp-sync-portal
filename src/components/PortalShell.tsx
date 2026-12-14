@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useState, useEffect } from 'react'
 import { apiUrl } from '@/lib/base-path'
+import OnboardingTour, { dispatchStartOnboardingTour } from '@/components/OnboardingTour'
 import {
   LayoutDashboard,
   Radar,
@@ -18,6 +19,7 @@ import {
   ChevronRight,
   UserCircle,
   RefreshCw,
+  HelpCircle,
 } from 'lucide-react'
 
 const NAV_ITEMS = [
@@ -33,6 +35,7 @@ interface CurrentUser {
   email: string
   name: string
   role: string
+  onboardingDismissed?: boolean
 }
 
 interface NavConfig {
@@ -156,6 +159,15 @@ export default function PortalShell({ children }: { children: React.ReactNode })
           <span className="font-archivo-black text-base text-blue-400">EDITORIAL</span>
         </Link>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => dispatchStartOnboardingTour()}
+            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-300"
+            title="Ver tutorial passo a passo"
+            aria-label="Ver tutorial"
+          >
+            <HelpCircle size={17} />
+          </button>
           {navConfig && (
             <Link
               href="/automacao"
@@ -243,7 +255,7 @@ export default function PortalShell({ children }: { children: React.ReactNode })
           </div>
 
           {/* Nav Links */}
-          <nav className="p-2 space-y-1">
+          <nav data-tour="sidebar-nav" className="p-2 space-y-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
               const isActive =
@@ -322,6 +334,21 @@ export default function PortalShell({ children }: { children: React.ReactNode })
 
           <button
             type="button"
+            onClick={() => {
+              setMobileOpen(false)
+              dispatchStartOnboardingTour()
+            }}
+            title={collapsed ? 'Ver Tutorial (Passo a Passo)' : undefined}
+            className={`w-full flex items-center rounded text-xs text-blue-300 hover:bg-slate-800 hover:text-white transition-colors ${
+              collapsed ? 'justify-center p-2' : 'gap-2.5 px-3 py-2 text-left'
+            }`}
+          >
+            <HelpCircle size={16} className="shrink-0" />
+            {!collapsed && <span>Ver Tutorial</span>}
+          </button>
+
+          <button
+            type="button"
             onClick={handleLogout}
             title={collapsed ? 'Encerrar Sessão' : undefined}
             className={`w-full flex items-center rounded text-xs text-rose-400 hover:bg-rose-950/30 hover:text-rose-300 transition-colors ${
@@ -371,6 +398,17 @@ export default function PortalShell({ children }: { children: React.ReactNode })
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              data-tour="tour-reopen-btn"
+              onClick={() => dispatchStartOnboardingTour()}
+              className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full border border-blue-200 bg-blue-50 text-primary hover:bg-blue-100 transition-colors"
+              title="Rever o tutorial passo a passo do portal"
+            >
+              <HelpCircle size={14} />
+              <span>Tutorial</span>
+            </button>
+
             {navConfig && (
               <Link
                 href="/automacao"
@@ -402,6 +440,12 @@ export default function PortalShell({ children }: { children: React.ReactNode })
 
         <div className="p-3 sm:p-6 md:p-8 flex-1">{children}</div>
       </main>
+
+      <OnboardingTour
+        userName={user?.name}
+        initialDismissed={Boolean(user?.onboardingDismissed)}
+        ready={!checkingAuth && Boolean(user)}
+      />
     </div>
   )
 }

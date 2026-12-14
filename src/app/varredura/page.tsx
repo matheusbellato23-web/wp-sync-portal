@@ -365,6 +365,7 @@ export default function VarreduraPage() {
 
         <button
           type="button"
+          data-tour="collect-all-btn"
           onClick={handleCollectAllPendingInPeriod}
           disabled={collectingAll || loading}
           className="inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold uppercase tracking-wider px-4 py-2.5 rounded-lg shadow transition-colors disabled:opacity-50"
@@ -407,7 +408,7 @@ export default function VarreduraPage() {
       )}
 
       {/* Filter Panel */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
+      <div data-tour="scan-filters" className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
         {/* Quick Date Presets */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
@@ -565,7 +566,10 @@ export default function VarreduraPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+            <label
+              data-tour="quick-send-mode"
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1"
+            >
               <span>Envio rápido:</span>
               <select
                 value={quickSendStatus}

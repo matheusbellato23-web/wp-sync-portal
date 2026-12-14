@@ -223,6 +223,7 @@ export default function AutomacaoPage() {
         onSubmit={handleSave}
         className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5"
       >
+        <div data-tour="autosync-panel" className="space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
           <div className="flex items-start gap-3">
             <div
@@ -328,6 +329,7 @@ export default function AutomacaoPage() {
               />
             </div>
           )}
+        </div>
         </div>
 
         {/* Fine controls */}

@@ -7,12 +7,17 @@ export async function GET() {
   if (!admin) {
     return NextResponse.json({ error: 'Não autenticado' }, { status: 401 })
   }
+  const dbUser = await prisma.user.findUnique({
+    where: { id: admin.userId },
+    select: { id: true, email: true, name: true, role: true, onboardingDismissed: true },
+  })
   return NextResponse.json({
     user: {
       id: admin.userId,
       email: admin.email,
-      name: admin.name,
+      name: dbUser?.name || admin.name,
       role: admin.role,
+      onboardingDismissed: Boolean(dbUser?.onboardingDismissed),
     },
   })
 }
@@ -29,9 +34,12 @@ export async function PUT(request: Request) {
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : ''
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : ''
 
-    const updateData: { name?: string; password?: string } = {}
+    const updateData: { name?: string; password?: string; onboardingDismissed?: boolean } = {}
     if (name && name.length >= 2) {
       updateData.name = name
+    }
+    if (typeof body.onboardingDismissed === 'boolean') {
+      updateData.onboardingDismissed = body.onboardingDismissed
     }
 
     if (newPassword) {
@@ -51,7 +59,7 @@ export async function PUT(request: Request) {
     const updated = await prisma.user.update({
       where: { id: admin.userId },
       data: updateData,
-      select: { id: true, email: true, name: true, role: true },
+      select: { id: true, email: true, name: true, role: true, onboardingDismissed: true },
     })
 
     return NextResponse.json({ ok: true, user: updated })
